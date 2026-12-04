@@ -6,7 +6,7 @@
 
 为 DeepSeek Harness 显示与复制完整会话 ID，提供跨会话查询、读取和投递，以及临时工作区。
 
-- 包名 `@missher/dsh-session-bridge`。**1.0.12** 在官方 DSH 0.2.2-rc.5 上可直接使用安全删除与拖放移动。
+- 包名 `@missher/dsh-session-bridge`。**1.1.0** 在官方 DSH 0.2.2-rc.5 上可直接使用安全删除与拖放移动。
 - 会话 ID 收在左侧会话的三点菜单里，顶部标题栏不再显示额外 ID 控件。
 - 左侧三点菜单可复制完整 ID、工作目录或 `/bridge` 引用；任何会话都有二次确认的“删除会话…”，可把会话行直接拖到侧栏目标工作区。
 - 独立、可卸载的 Cordis Bundle；不需要另装兼容插件。不是 DeepSeek 官方产品。
@@ -16,23 +16,21 @@
 
 ## 安装与更新
 
-从 [Releases 页面](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases) 选择 1.0.12，下载 `missher-dsh-session-bridge-1.0.12.tgz` 与 `SHA256SUMS`。版本与文件是否可下载以该页面为准。运行包包含编译结果，请用该安装包安装插件。
+从 [1.1.0 Release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0) 下载 `missher-dsh-session-bridge-1.1.0.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。1.1.0 的 `yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
 
 下载后可在包含两个文件的目录校验：macOS 用 `shasum -a 256 -c SHA256SUMS`，Linux 用 `sha256sum -c SHA256SUMS`。运行包已包含 `lib`，无需本地构建，也没有安装脚本。
 
 **Desktop：**打开“插件 → 添加插件”，选择本地 `.tgz` 或填写下面固定地址。确认版本及组件 `session-bridge` 已启用；按 Host 提示重新加载，必要时完全退出后重开。Desktop 的 `desktop` profile 由应用管理，使用应用内安装入口。
 
-发布地址以 Release 页面上的标签为准，格式为
-`https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.0.12/missher-dsh-session-bridge-1.0.12.tgz`。
-在资产出现之前，请先用本地 tarball 的绝对路径安装。
+固定安装地址见 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0/missher-dsh-session-bridge-1.1.0.tgz)。
 
 **已有 DSH CLI 的 Web 用户：**在自己的 Web profile 安装；以下命令不修改 Desktop profile。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.0.12.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.1.0.tgz
 ```
 
-发布后把本地路径换成上面的固定地址即可。首次测试使用独立 `DSH_HOME` / `DSH_AGENTS_HOME`。不要同时启用旧 `dsh-session-bridge`、开发别名 `session-bridge-dev` 和当前 scoped 包；它们会重复注册 `session_list` 等工具。升级前保留旧包与配置，等当前任务结束再重新加载。
+首次测试使用独立 `DSH_HOME` / `DSH_AGENTS_HOME`。同时启用旧 `dsh-session-bridge`、开发别名 `session-bridge-dev` 或当前包的多个实例会重复注册工具。原位升级保留配置和数据。请等当前会话完成再更新，DSH 重载会使正在执行步骤里的旧工具注册失效。
 
 ## 使用
 
@@ -72,10 +70,14 @@ dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.0.12
 | `/sessions [过滤词]` | 列出会话 ID 与标题。 |
 | `/bridge <ID或标题> <消息>` | 给指定会话投递消息；含空格标题按可唯一解析的最长前缀识别。 |
 | `/scratch [标签]` | 新建临时目录会话。 |
-| `/scratch-clean` | 预览可清理的一次性临时项目。 |
-| `/scratch-clean yes` | 真正注销符合条件的项目并删除其目录。 |
+| `/scratch-clean` | 预览符合条件的工作区和路径。 |
+| `/scratch-clean yes` | 从侧栏注销符合条件的工作区，保留目录及文件。 |
+| `/scratch-clean files` | 单独列出可永久删除的目录及本次确认码。 |
+| `/scratch-clean files <确认码>` | 注销所列工作区，永久删除已核对的目录及其中全部内容。 |
 
-清理按规范化 `scratchRoot` 范围、目录名以 `dsh-` 开头、没有非空白会话筛选已注册工作区，始终排除固定 `dsh-scratch`。它不检查插件创建标记，也不使用当前 `scratchPrefix`：其他符合条件的 `dsh-*` 工作区也可能入选，自定义非 `dsh-` 前缀则不会入选。目录内自行保存的文件也会删除；先看预览，保留所需文件。
+从 1.0.13 起，若要同时删除文件，先用 `files` 查看完整路径并确认。执行过 `yes` 的目录已离开工作区列表，之后需通过文件管理器处理。确认码对应整份目录清单，目录中的文件按执行时的内容删除。目录被替换或清单变化后，请重新核对。取消会停止处理后续项目，已开始递归删除的目录会处理完。
+
+清理范围是 `scratchRoot` 下名称以 `dsh-` 开头的已注册工作区，仅选择没有会话或只有空白、空闲会话的项目。固定的 `dsh-scratch` 工作区及其内容会保留。筛选依据为路径和会话状态，其他同样命名的项目也可能入选。文件删除还会跳过符号链接目录，以及由其他已注册工作区共用或包含其他工作区的目录。
 
 ## Host 与平台边界
 

@@ -1,9 +1,4 @@
 import type { HostContext } from './dsh.ts';
-import { type SessionDeletion } from './session-deletion.ts';
-/**
- * Prefer the reviewed companion. Never fall back to the unsafe 0.1.0 decorator.
- * Unknown compositions remain unsupported; requests never accept file paths.
- *
- * @param ctx - Host plugin context.
- */
+import type { SessionDeletion } from './session-deletion.ts';
+/** Use an admitted transaction to permanently delete the addressed session. */
 export declare function registerSessionDeleteRoute(ctx: HostContext, fallback?: () => SessionDeletion | undefined): void;

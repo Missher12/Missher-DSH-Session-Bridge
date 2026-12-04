@@ -1,0 +1,114 @@
+import { lstat, realpath } from 'node:fs/promises'
+import type { HostContext } from './dsh.ts'
+import { digest, patchLifecycleMethod, REVIEWED_PLACEMENT } from './session-lifecycle-host.ts'
+import type { Header, MoveHandle, Workspace, WorkspaceEntity } from './session-lifecycle-host.ts'
+import type { LifecycleJournal, MoveRecord } from './session-lifecycle-journal.ts'
+
+interface MovementServices {
+  readonly workspace: Workspace
+  readonly journal: LifecycleJournal
+  readonly openWriter: (id: string) => Promise<MoveHandle>
+  readonly assertIdle: (id: string) => Promise<void>
+  readonly restoreWith: (dispose: () => void) => void
+}
+
+/** Own the journal and Workspace projections for in-package moves. */
+export class SessionWorkspaceMoves {
+  private readonly records = new Map<string, MoveRecord>()
+  private readonly placements = new Map<string, string>()
+  private ready = false
+
+  constructor(private readonly deps: MovementServices) {}
+
+  get available(): boolean { return this.ready }
+
+  isPending(id: string): boolean { return this.records.get(id)?.done === false }
+
+  completedWorkspace(id: string): WorkspaceEntity | undefined {
+    const record = this.records.get(id)
+    return record?.done ? this.deps.workspace.get(record.target) : undefined
+  }
+
+  *pendingMoves(): Iterable<MoveRecord> {
+    for (const record of this.records.values()) if (!record.done) yield record
+  }
+
+  async initialize(ctx: HostContext): Promise<void> {
+    const controller = ctx.get('sessionController') as { agents?: object }
+    if (controller.agents === undefined
+      || digest(Object.getPrototypeOf(controller.agents).constructor.toString()) !== REVIEWED_PLACEMENT.controllerOwner) return
+    const { workspace, journal, restoreWith } = this.deps
+    for await (const record of journal.openMoves()) {
+      // Attach can be durable even when its completion receipt was interrupted.
+      const attached = workspace.requireTable().get(record.target)?.sessionIds.includes(record.id)
+      const placement = record.done || attached ? record.target : record.previous
+      if (placement !== undefined) this.placements.set(record.id, placement)
+      this.records.set(record.id, record)
+    }
+    const host = workspace.host
+    restoreWith(patchLifecycleMethod(host, 'candidateMatches', original => (id: string, path: string) => {
+      const placement = this.placements.get(id)
+      return placement === undefined ? Reflect.apply(original, host, [id, path]) : workspace.get(placement)?.path === path
+    }, REVIEWED_PLACEMENT.candidateMatches))
+    restoreWith(patchLifecycleMethod(host, 'readSessionHeader', original => async (id: string) => {
+      const header = await Reflect.apply(original, host, [id]) as Header
+      const placement = this.placements.get(id)
+      const cwd = placement === undefined ? undefined : workspace.get(placement)?.path
+      return cwd === undefined ? header : { ...header, cwd }
+    }, REVIEWED_PLACEMENT.readSessionHeader))
+    this.ready = true
+  }
+
+  async forget(id: string): Promise<void> {
+    if (!this.ready || !this.records.has(id)) return
+    await this.deps.journal.forgetMove(id)
+    this.records.delete(id)
+    this.placements.delete(id)
+  }
+
+  async complete(id: string, targetId: string): Promise<void> {
+    const handle = await this.deps.openWriter(id).catch(error => {
+      if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError') throw new Error('session/move-not-found')
+      throw error
+    })
+    try {
+      await this.deps.assertIdle(id)
+      await this.deps.workspace.enqueueOperation(async () => {
+        const target = this.deps.workspace.get(targetId)
+        const valid = target && await realpath(target.path)
+          .then(async path => path === target.path && (await lstat(path)).isDirectory()).catch(() => false)
+        if (!target || !valid) throw new Error('session/move-target-missing')
+        const previous = this.placements.get(id)
+        const record: MoveRecord = { version: 1, id, target: targetId, previous, done: false }
+        try {
+          await this.deps.journal.writeMove(record)
+          this.records.set(id, record)
+          const { events } = await handle.read()
+          const change = events.findLast(event => event.type === 'working-directory/change')
+          if ((change?.data?.cwd ?? handle.header.cwd) !== target.path) {
+            await handle.append([{ type: 'working-directory/change', seq: events.length, time: Date.now(), data: { cwd: target.path } }])
+            await handle.flush()
+          }
+          const source = this.deps.workspace.list().find(entity => this.deps.workspace.requireTable().get(entity.id)?.sessionIds.includes(id))
+          if (source?.id !== targetId) await source?.detachSession(id)
+          this.placements.set(id, targetId)
+          try { await target.attachSession(id) } catch (error) {
+            if (!this.deps.workspace.requireTable().get(targetId)?.sessionIds.includes(id)) {
+              if (previous === undefined) this.placements.delete(id)
+              else this.placements.set(id, previous)
+              // Preserve the old sidebar row when target accounting fails. The
+              // durable intent lets a retry finish without duplicating events.
+              await source?.attachSession(id)
+            }
+            throw error
+          }
+          const completed = { ...record, done: true }
+          await this.deps.journal.writeMove(completed)
+          this.records.set(id, completed)
+        } catch (error) {
+          throw new Error('session/move-cleanup-pending', { cause: error })
+        }
+      })
+    } finally { await handle.close() }
+  }
+}

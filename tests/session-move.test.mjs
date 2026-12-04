@@ -3,6 +3,34 @@ import { it } from 'node:test'
 import { registerSessionMoveRoute } from '../lib/session-move-route.js'
 import { moveSessionRequest } from '../lib/session-move-wire.js'
 
+it('drains an admitted move while the route is being removed', async () => {
+  let route
+  let dispose
+  const controller = { async moveSession() {} }
+  const ctx = {
+    inject(_names, callback) { callback(this) },
+    get: key => key === 'sessionController' ? controller : {
+      fetch: { register(value) { route = value; return async () => {} } },
+    },
+    effect(start) { dispose = start() },
+  }
+  registerSessionMoveRoute(ctx)
+  const request = new Request('http://localhost' + route.path, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+  })
+  const body = Promise.withResolvers()
+  request.json = () => body.promise
+  const admitted = route.fetch(request)
+  let closed = false
+  const closing = dispose().then(() => { closed = true })
+  await new Promise(resolve => setImmediate(resolve))
+  const closedBeforeBody = closed
+  body.resolve({ sessionId: 'one', targetWorkspaceId: 'two', confirmed: true })
+  assert.equal((await admitted).status, 200)
+  await closing
+  assert.equal(closedBeforeBody, false)
+})
+
 /** Mirrors the Host's SessionLifecycleError: stable code, natural-language message. */
 class HostLifecycleError extends Error {
   constructor(code) {

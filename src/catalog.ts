@@ -1,12 +1,5 @@
 /**
- * Session discovery and transcript reading.
- *
- * Everything the bridge knows about *other* sessions comes from the Host's own
- * read-only surfaces — `ctx.sessionController.list` for the grouped listing
- * (which is the same projection the Web sidebar shows) and
- * `ctx.sessionQuery.readSurface` for a Session's current model-visible
- * conversation. The bridge never resumes a Session to look at it, so listing
- * and reading are side-effect free.
+ * Resolve Session references against the Host's grouped Session listing.
  *
  * @module dsh-session-bridge/catalog
  */
@@ -16,9 +9,10 @@ import type {
   HostContext,
   SessionHeaderLike,
   SessionSummaryLike,
-  SessionSurfaceSnapshotLike,
 } from './dsh.ts'
 import { sessionControllerOf, sessionQueryOf } from './dsh.ts'
+
+export type { Transcript, TranscriptTurn } from './session-read.ts'
 
 /** One Session as the bridge presents it to a model or a human. */
 export interface SessionRow {
@@ -39,35 +33,6 @@ export interface SessionRow {
   readonly parentSessionId?: string
   /** Whether this row is the Session asking. */
   readonly self: boolean
-}
-
-/** One projected conversation turn. */
-export interface TranscriptTurn {
-  readonly role: 'user' | 'assistant' | 'context'
-  readonly text: string
-  /** `source.kind` of a user-role turn, when the log records one. */
-  readonly source?: string
-}
-
-/** A bounded read of one Session's current conversation. */
-export interface Transcript {
-  readonly sessionId: string
-  readonly header: SessionHeaderLike
-  readonly title?: string
-  readonly cwd?: string
-  readonly live: boolean
-  readonly running: boolean
-  /** Oldest-first retained turns. */
-  readonly turns: readonly TranscriptTurn[]
-  /** Total user/assistant turns observed before retention. */
-  readonly totalTurns: number
-  /** Whether the oldest turns were dropped to fit `maxTurns`. */
-  readonly truncated: boolean
-}
-
-/** The `ctx.sessionQuery` slice, extended with the surface reader. */
-type SurfaceReader = HostContext['sessionQuery'] & {
-  readSurface(sessionId: string): Promise<SessionSurfaceSnapshotLike>
 }
 
 /** Read the username-visible title out of one summary's projection hints. */
@@ -194,81 +159,6 @@ export async function listSessionRows(
   return rows
 }
 
-/** Join the text blocks of one content array. */
-function textContent(content: unknown): string {
-  if (!Array.isArray(content)) return ''
-  const parts: string[] = []
-  for (const block of content) {
-    if (block === null || typeof block !== 'object') continue
-    const candidate = block as { readonly type?: unknown; readonly text?: unknown }
-    if (candidate.type === 'text' && typeof candidate.text === 'string') parts.push(candidate.text)
-  }
-  return parts.join('\n')
-}
-
-/**
- * Project one Session's current model-visible conversation into bounded turns.
- *
- * Tool results, reasoning, and injected system/developer context are excluded:
- * a peer Session wants the conversation, not the transcript of someone else's
- * file reads.
- *
- * @param ctx - Host context.
- * @param session - the resolved row from this operation's current Host listing.
- * @param maxTurns - maximum retained turns, newest kept.
- * @returns the bounded transcript.
- * @throws when the Session is unknown to the Host.
- */
-export async function readTranscript(
-  ctx: HostContext,
-  session: SessionRow,
-  maxTurns: number,
-): Promise<Transcript> {
-  const { sessionId } = session
-  const query = sessionQueryOf(ctx)
-  if (!callable(query, 'readSurface')) {
-    throw new Error('session bridge cannot read another session: the session-query service is not mounted '
-      + 'with readSurface(); a Host providing sessionQuery.readSurface() is required')
-  }
-  const snapshot = await (query as NonNullable<typeof query> & SurfaceReader).readSurface(sessionId)
-  const turns: TranscriptTurn[] = []
-  for (const event of snapshot.events) {
-    if (event.type === 'user/message') {
-      const data = event.data as { readonly content?: unknown; readonly source?: { readonly kind?: unknown } } | undefined
-      const text = textContent(data?.content)
-      if (text.trim() === '') continue
-      const kind = data?.source?.kind
-      turns.push({ role: 'user', text, ...(typeof kind === 'string' ? { source: kind } : {}) })
-    } else if (event.type === 'assistant/message') {
-      const data = event.data as { readonly message?: { readonly content?: unknown } } | undefined
-      const text = textContent(data?.message?.content)
-      if (text.trim() === '') continue
-      turns.push({ role: 'assistant', text })
-    } else if (event.type === 'compaction/checkpoint' || event.type === 'session/checkpoint') {
-      turns.push({ role: 'context', text: '[compaction checkpoint]' })
-    }
-  }
-
-  const totalTurns = turns.length
-  const retained = totalTurns > maxTurns ? turns.slice(totalTurns - maxTurns) : turns
-  const liveAgent = ctx.agents?.get(sessionId)
-  const projection = await sessionControllerOf(ctx)?.projections?.({ sessionId }, new AbortController().signal)
-  const projectedCwd = projection?.values?.['workingDirectory']
-  const cwd = typeof projectedCwd === 'string' && projectedCwd.length > 0
-    ? projectedCwd : session.cwd ?? snapshot.session.cwd
-  return {
-    sessionId,
-    header: snapshot.session,
-    ...(session.title === undefined ? {} : { title: session.title }),
-    ...(cwd === undefined ? {} : { cwd }),
-    live: liveAgent !== undefined,
-    running: session.running,
-    turns: retained,
-    totalTurns,
-    truncated: retained.length < totalTurns,
-  }
-}
-
 /** One resolved Session reference. */
 export type SessionRefResolution =
   | { readonly ok: true; readonly session: SessionRow; readonly how: 'id' | 'title' | 'prefix' }
@@ -294,24 +184,22 @@ export function resolveSessionRef(
   const wanted = reference.trim()
   if (wanted.length === 0) return { ok: false, reason: 'no session reference was given' }
 
-  const exactId = rows.find(row => row.sessionId === wanted)
-  if (exactId !== undefined) return { ok: true, session: exactId, how: 'id' }
-
   const folded = wanted.toLowerCase()
-  const byTitle = rows.filter(row => row.title !== undefined && row.title.toLowerCase() === folded)
-  if (byTitle.length === 1) {
-    const only = byTitle[0] as SessionRow
-    return { ok: true, session: only, how: 'title' }
+  const byTitle: SessionRow[] = []
+  const byPrefix: SessionRow[] = []
+  for (const row of rows) {
+    if (row.sessionId === wanted) return { ok: true, session: row, how: 'id' }
+    if (row.title?.toLowerCase() === folded) byTitle.push(row)
+    if (row.sessionId.startsWith(wanted)) byPrefix.push(row)
   }
+  const [title] = byTitle
+  if (byTitle.length === 1 && title !== undefined) return { ok: true, session: title, how: 'title' }
   if (byTitle.length > 1) {
     return { ok: false, reason: `"${wanted}" names ${byTitle.length} sessions. Use a full session ID: ${byTitle.map(row => row.sessionId).join(', ')}` }
   }
 
-  const byPrefix = rows.filter(row => row.sessionId.startsWith(wanted))
-  if (byPrefix.length === 1) {
-    const only = byPrefix[0] as SessionRow
-    return { ok: true, session: only, how: 'prefix' }
-  }
+  const [prefix] = byPrefix
+  if (byPrefix.length === 1 && prefix !== undefined) return { ok: true, session: prefix, how: 'prefix' }
   if (byPrefix.length > 1) {
     return { ok: false, reason: `"${wanted}" is an ambiguous id prefix matching ${byPrefix.length} sessions. Use a full session ID: ${byPrefix.slice(0, 5).map(row => row.sessionId).join(', ')}` }
   }

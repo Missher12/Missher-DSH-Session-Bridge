@@ -67,11 +67,25 @@ export interface SessionSurfaceSnapshotLike {
   readonly events: readonly SessionEventLike[]
 }
 
+/** Message data borrowed only for the duration of a Host inspection. */
+export interface SessionMessageLike {
+  readonly role: string
+  readonly content?: unknown
+  readonly source?: { readonly kind?: unknown }
+}
+
+/** Read-only view of a live or prepared Session. */
+export interface InspectableSessionLike {
+  readonly header: SessionHeaderLike
+  deriveMessages?(): readonly SessionMessageLike[]
+}
+
 /** The `ctx.sessionQuery` slice the bridge reads transcripts through. */
 export interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<readonly SessionRecordLike[]>
   readSession(sessionId: string): Promise<SessionLogSnapshotLike>
-  readSurface(sessionId: string): Promise<SessionSurfaceSnapshotLike>
+  readSurface?(sessionId: string): Promise<SessionSurfaceSnapshotLike>
+  inspectSession?<T>(sessionId: string, read: (session: InspectableSessionLike) => T, signal?: AbortSignal): Promise<T>
 }
 
 /** The `ctx.sessionController` slice: the Host's own Session creation path. */
@@ -123,6 +137,8 @@ export interface WorkspaceRegistryLike {
 
 /** A live Agent's model-facing input surface. */
 export interface AgentLike {
+  readonly status?: string
+  readonly inbox?: { readonly nextTurn: readonly unknown[]; readonly nextStep: readonly unknown[] }
   readonly id: string
   readonly ctx?: HostContext
   readonly session?: { readonly header?: SessionHeaderLike }
@@ -223,6 +239,7 @@ export interface HostContext {
   inject(names: string[], callback: (scope: HostContext) => void): unknown
   /** Register a disposer that runs when this plugin unloads. */
   effect(disposer: () => unknown, label?: string): void
+  waterfall?(name: 'workspace/session-activity', request: { sessionId: string }, fallback: () => Promise<unknown[]>): Promise<unknown[]>
   /** Subscribe to a Host event. */
   on(event: string, listener: (...args: never[]) => void): () => void
   /** This context's own plugin instance scope, when the plugin holds one. */

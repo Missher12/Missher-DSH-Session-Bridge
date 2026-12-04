@@ -7,7 +7,7 @@
  *
  * @module dsh-session-bridge/prompt
  */
-import type { AgentLike } from './dsh.ts';
+import type { AgentLike, HostContext } from './dsh.ts';
 /** Policy the prompt text discloses. */
 export interface PromptPolicy {
     readonly scratchRoot: string;
@@ -21,3 +21,5 @@ export interface PromptPolicy {
  * @returns the section text, or `''` when nothing should be contributed.
  */
 export declare function bridgePromptText(agent: AgentLike, policy: PromptPolicy): string;
+/** Own each prompt contribution for the lifetime of its Agent and this plugin. */
+export declare function registerBridgePrompt(ctx: HostContext, policy: PromptPolicy): void;

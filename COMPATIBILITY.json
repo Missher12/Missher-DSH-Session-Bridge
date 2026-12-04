@@ -1,13 +1,18 @@
 {
   "package": "@missher/dsh-session-bridge",
-  "packageVersion": "1.0.12",
-  "candidateStatus": "1.0.12 closes the confirmation dialog when deletion starts and bounds the wait for a Host reply. The reviewed deletion backends continue to apply.",
+  "packageVersion": "1.1.0",
+  "candidateStatus": "1.1.0 release package. The refactor reorganizes the Host and client components while retaining existing interfaces and persistent formats.",
   "hardHostVersionGate": false,
-  "change": "Admit the exact rc.5 release after verifying the relevant owner implementations match rc.4. Keep existing writer, lineage, journal and index safeguards.",
+  "change": "Separate configuration, delivery, scratch, lifecycle transactions, and client composition. Retain writer, lineage, journal and index safeguards. Accept the reviewed rc.5 Host implementation.",
+  "scratchCleanup": {
+    "host": "Official npm DSH 0.2.2-rc.5, isolated Web profile on Intel macOS.",
+    "scope": "In-place upgrade from 1.0.12, command dispatch, retained files, stale confirmation, symlinks, activity changes and cancellation using synthetic directories."
+  },
   "currentChecks": {
     "host": "Official npm @deepseek-ai/dsh@0.2.2-rc.5 on macOS Intel, isolated Web profile with synthetic Sessions and only Session Bridge added.",
-    "baseline": "Published 1.0.9 returned HTTP 501 for deletion and movement on this clean Host.",
-    "scope": "Native menu via Chromium, authenticated lifecycle routes, cold restart and SQLite search; native Electron and other platforms are outside this check."
+    "baseline": "The daily 1.0.15 and 1.0.16 packages and the published 1.0.12 upgrade path.",
+    "scope": "Host Web menus and drag via Chromium, authenticated lifecycle routes, legacy journals, cold restart, SQLite search, and an idle desktop hot update.",
+    "reloadBoundary": "An already-running model step can lose access to a tool re-registered during Host reload. The next turn obtains the current registration. Update after active turns finish."
   },
   "historicalEvidence": {
     "package": "@missher/dsh-session-bridge",
@@ -211,7 +216,7 @@
       "browser fixture stdin could not resolve JSX runtime; resolveDir bound to existing SDK ui-primitives"
     ]
   },
-  "previousDailyInstalledVersion": "1.0.0",
+  "previousDailyInstalledVersion": "1.0.16",
   "deletionCompanion": {
     "serviceImplementationChecks": true,
     "nativeDeletePreferred": false,

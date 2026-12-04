@@ -1,9 +1,16 @@
+import { createActionState } from './action-state.js'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Button, IconTrashOutlineRegular, MenuItemButton, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SESSION_DELETE_PATH } from '../session-delete-wire.js'
 import { en } from './locales.js'
 import type { SessionBridgeKey } from './locales.js'
 import type { SessionListReader } from './session-menu.js'
+
+import { watchSessionDeleteCapability } from './delete-capability.js'
+import type { SessionDeleteCapability } from './delete-capability.js'
+
+export { readSessionDeleteCapability } from './delete-capability.js'
+export type { SessionDeleteCapability } from './delete-capability.js'
 
 const DELETE_REPLY_TIMEOUT_MS = 20_000
 
@@ -14,51 +21,25 @@ interface DeleteState {
   readonly error?: SessionBridgeKey
 }
 
-/** A failed probe is not evidence that the Host lacks the capability. */
-export type SessionDeleteCapability = 'supported' | 'unsupported' | 'error'
-
-/**
- * Ask the Host whether it exposes a permanent deletion transaction.
- * @param signal - menu-generation cancellation.
- * @param send - fetch-compatible transport.
- * @returns capability, or `error` when the probe itself failed.
- */
-export async function readSessionDeleteCapability(signal: AbortSignal, send = fetch): Promise<SessionDeleteCapability> {
-  const response = await send(SESSION_DELETE_PATH.slice(1), {
-    credentials: 'same-origin', cache: 'no-store', signal,
-  })
-  if (response.status === 501) return 'unsupported'
-  if (!response.ok) return 'error'
-  const result: unknown = await response.json()
-  if (result === null || typeof result !== 'object' || !('supported' in result)) return 'error'
-  return result.supported === true ? 'supported' : result.supported === false ? 'unsupported' : 'error'
-}
-
 /**
  * Deletion is sent only by `confirm()`, never by the menu's `request()`.
  * @param send - fetch-compatible transport.
  * @param onDeleted - optional refresh hook run after the Host confirms deletion.
  */
 export function createSessionDeleteActions(send: typeof fetch = fetch, onDeleted?: () => void) {
-  const listeners = new Set<() => void>()
-  let state: DeleteState | null = null
-  let disposed = false
-  const publish = (next: DeleteState | null): void => {
-    if (disposed) return
-    state = next
-    for (const listener of listeners) listener()
-  }
+  const { getSnapshot, subscribe, publish, dispose, isDisposed } = createActionState<DeleteState | null>(null)
   return {
-    getSnapshot: () => state,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    getSnapshot,
+    subscribe,
     request(sessionId: string) {
-      if (disposed || state?.pending || sessionId.length === 0) return
+      if (isDisposed() || getSnapshot()?.pending || sessionId.length === 0) return
       publish({ sessionId, pending: false, done: false })
     },
-    dismiss() { if (!state?.pending) publish(null) },
-    dispose() { disposed = true; listeners.clear(); state = null },
+    dismiss() { if (getSnapshot()?.pending !== true) publish(null) },
+    dispose,
     async confirm(): Promise<void> {
-      if (disposed || state === null || state.pending || state.done || state.error !== undefined) return
+      const state = getSnapshot()
+      if (isDisposed() || state === null || state.pending || state.done || state.error !== undefined) return
       const { sessionId } = state
       publish({ sessionId, pending: true, done: false })
       try {
@@ -90,7 +71,7 @@ export function createSessionDeleteActions(send: typeof fetch = fetch, onDeleted
           return
         }
         publish({ sessionId, pending: false, done: true })
-        if (!disposed) {
+        if (!isDisposed()) {
           try { onDeleted?.() } catch { /* a refresh failure must not undo a committed deletion */ }
         }
       } catch {
@@ -116,16 +97,7 @@ export function SessionDeleteMenuItem({ sessionId, sessions, deleteActions, useM
   useEffect(() => {
     setCapability({ sessionId, status: 'checking' })
     if (!menuOpen) return
-    const abort = new AbortController()
-    const timeout = setTimeout(() => {
-      setCapability({ sessionId, status: 'error' })
-      abort.abort()
-    }, 10_000)
-    void readSessionDeleteCapability(abort.signal)
-      .then(status => { if (!abort.signal.aborted) setCapability({ sessionId, status }) })
-      .catch(() => { if (!abort.signal.aborted) setCapability({ sessionId, status: 'error' }) })
-      .finally(() => { clearTimeout(timeout) })
-    return () => { clearTimeout(timeout); abort.abort() }
+    return watchSessionDeleteCapability(status => { setCapability({ sessionId, status }) })
   }, [menuOpen, sessionId])
   const status = capability.sessionId === sessionId ? capability.status : 'checking'
   const running = sessions.list.getSnapshot().byId[sessionId]?.running === true

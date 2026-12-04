@@ -104,11 +104,6 @@ export async function createScratchDirectory(
   }
 }
 
-/** Whether a Host Session Controller is available to create Sessions through. */
-function controllerOf(ctx: HostContext): NonNullable<HostContext['sessionController']> | undefined {
-  return sessionControllerOf(ctx)
-}
-
 /**
  * Create a new Session whose working directory is a fresh scratch directory.
  *
@@ -127,35 +122,20 @@ export async function createScratchSession(
   options: ScratchOptions,
 ): Promise<ScratchSession> {
   const directory = await createScratchDirectory(ctx, options)
-  const controller = controllerOf(ctx)
-
+  const controller = sessionControllerOf(ctx)
+  const grouped = directory.workspaceId !== undefined
+  let sessionId: string
   if (controller !== undefined) {
-    if (directory.workspaceId !== undefined) {
-      const created = await controller.create({ workspaceId: directory.workspaceId })
-      return {
-        sessionId: created.sessionId,
-        path: directory.path,
-        workspaceId: directory.workspaceId,
-        ...(directory.workspaceTitle === undefined ? {} : { workspaceTitle: directory.workspaceTitle }),
-        grouped: true,
-      }
+    const request = directory.workspaceId === undefined ? { cwd: directory.path } : { workspaceId: directory.workspaceId }
+    sessionId = (await controller.create(request)).sessionId
+  } else {
+    if (ctx.agents === undefined) {
+      throw new Error('session bridge cannot create a session: this Host exposes neither the Session Controller nor the Agent registry')
     }
-    const created = await controller.create({ cwd: directory.path })
-    return { sessionId: created.sessionId, path: directory.path, grouped: false }
+    sessionId = `session-${randomUUID()}`
+    await ctx.agents.create({ sessionId, meta: { cwd: directory.path } })
   }
-
-  if (ctx.agents === undefined) {
-    throw new Error('session bridge cannot create a session: this Host exposes neither the Session Controller nor the Agent registry')
-  }
-  const sessionId = `session-${randomUUID()}`
-  await ctx.agents.create({ sessionId, meta: { cwd: directory.path } })
-  return {
-    sessionId,
-    path: directory.path,
-    ...(directory.workspaceId === undefined ? {} : { workspaceId: directory.workspaceId }),
-    ...(directory.workspaceTitle === undefined ? {} : { workspaceTitle: directory.workspaceTitle }),
-    grouped: directory.workspaceId !== undefined,
-  }
+  return { sessionId, ...directory, grouped }
 }
 
 /** The default scratch root: `/tmp` where it exists, the platform temp directory otherwise. */

@@ -12,7 +12,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -286,6 +286,104 @@ describe('session bridge host half', () => {
     assert.deepEqual(value.turns.map(turn => turn.role), ['assistant'])
   })
 
+  it('session_read uses the Host model surface and counts all visible text before applying its limit', async () => {
+    const { host, registeredTools, agents } = hostFixture()
+    const messages = [
+      { role: 'user', source: { kind: 'compact-checkpoint' }, content: [{ type: 'text', text: 'Compacted summary' }] },
+      { role: 'system', content: [{ type: 'text', text: 'System context' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'Private reasoning' }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '  First line  ' }, { type: 'text', text: 'Second line' }] },
+      { role: 'tool', content: [{ type: 'text', text: 'Private tool result' }] },
+      { role: 'user', content: [{ type: 'text', text: '\n\t' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'Private reasoning' }, { type: 'text', text: 'Answer' }] },
+    ]
+    host.sessionQuery.inspectSession = async (id, read) => {
+      assert.equal(id, COLD)
+      return read({ header: { id, cwd: '/tmp/dsh-session-cold' }, deriveMessages: () => messages })
+    }
+    host.sessionQuery.readSurface = async () => assert.fail('the full surface should not be copied')
+    const recent = await callTool(registeredTools, 'session_read', { session_id: COLD, max_turns: 2 }, agents.get(SELF))
+    assert.equal(recent.total_turns, 3)
+    assert.equal(recent.truncated, true)
+    assert.equal(recent.live, false)
+    assert.deepEqual(recent.turns, [
+      { role: 'user', text: '  First line  \nSecond line', source: 'user' },
+      { role: 'assistant', text: 'Answer' },
+    ])
+    const all = await callTool(registeredTools, 'session_read', { session_id: COLD }, agents.get(SELF))
+    assert.equal(all.truncated, false)
+    assert.deepEqual(all.turns, [
+      { role: 'user', text: 'Compacted summary', source: 'compact-checkpoint' },
+      ...recent.turns,
+    ])
+    assert.equal(agents.get(COLD), undefined)
+  })
+
+  it('session_read retains legacy checkpoint markers when the Host offers only the event surface', async () => {
+    const { host, registeredTools, agents } = hostFixture()
+    const legacy = host.sessionQuery.readSurface
+    host.sessionQuery.readSurface = async id => {
+      const snapshot = await legacy(id)
+      return { ...snapshot, events: [{ type: 'session/checkpoint' }, ...snapshot.events] }
+    }
+    const result = await callTool(registeredTools, 'session_read', { session_id: COLD }, agents.get(SELF))
+    assert.equal(result.total_turns, 3)
+    assert.deepEqual(result.turns[0], { role: 'context', text: '[compaction checkpoint]' })
+  })
+
+  it('session_read takes the directory and transcript from the same passive inspection', async () => {
+    const { host, registeredTools, agents } = hostFixture()
+    const session = {
+      header: { id: COLD, cwd: '/tmp/original' },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'Question after moving' }] }],
+    }
+    const requested = []
+    host.sessionQuery.inspectSession = async (id, read) => {
+      assert.equal(id, COLD)
+      return read(session)
+    }
+    host.sessionController.projections = async () => {
+      requested.push('all')
+      return { values: { workingDirectory: '/tmp/moved' } }
+    }
+    host.sessionProjections = {
+      snapshot(inspected, keys) {
+        assert.equal(inspected, session)
+        requested.push(...keys)
+        return { values: { workingDirectory: '/tmp/moved' } }
+      },
+    }
+    const result = await callTool(registeredTools, 'session_read', { session_id: COLD }, agents.get(SELF))
+    assert.equal(result.cwd, '/tmp/moved')
+    assert.deepEqual(result.turns, [{ role: 'user', text: 'Question after moving' }])
+    assert.deepEqual(requested, ['workingDirectory'])
+    assert.equal(agents.get(COLD), undefined)
+  })
+
+  it('session_read honors the configured default and retains order after wrapping the explicit cap', async () => {
+    const { host, registeredTools, agents } = hostFixture()
+    apply(host, { maxTranscriptTurns: 240 })
+    const messages = Array.from({ length: 245 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      content: [{ type: 'text', text: `Turn ${i}` }],
+    }))
+    host.sessionQuery.inspectSession = async (id, read) => read({
+      header: { id },
+      deriveMessages: () => messages,
+    })
+    const run = limit => callTool(registeredTools, 'session_read',
+      { session_id: COLD, ...(limit === undefined ? {} : { max_turns: limit }) }, agents.get(SELF))
+    const defaults = await run()
+    const capped = await run(999)
+    const newest = await run(1)
+    assert.equal(defaults.total_turns, 245)
+    assert.equal(capped.total_turns, 245)
+    assert.equal(defaults.truncated, true)
+    assert.deepEqual(defaults.turns.map(turn => turn.text), messages.slice(5).map(message => message.content[0].text))
+    assert.deepEqual(capped.turns, defaults.turns.slice(40))
+    assert.deepEqual(newest.turns, capped.turns.slice(-1))
+  })
+
   it('resolves a session by exact title and by unique id prefix', async () => {
     const { registeredTools, agents } = hostFixture()
     const byTitle = await callTool(registeredTools, 'session_read', { session_id: 'Peer session' }, agents.get(SELF))
@@ -524,12 +622,16 @@ describe('session bridge host half', () => {
     assert.ok(existsSync(path))
   })
 
-  it('the /scratch-clean command previews, then removes only unused scratch projects', async () => {
+  it('the /scratch-clean command unregisters unused projects and keeps their files', async () => {
     const scratchRoot = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-test-')))
     const alias = `${scratchRoot}-alias`
     symlinkSync(scratchRoot, alias)
     created.push(scratchRoot)
     created.push(alias)
+    const folder = join(scratchRoot, 'dsh-session-aaaaaa')
+    mkdirSync(folder)
+    const file = join(folder, 'saved.txt')
+    writeFileSync(file, 'a file kept by its owner')
     const fixture = hostFixture({ scratchRoot: alias })
     // Registry paths are canonical even when the configured root is an alias.
     // Empty and blank throwaways qualify; the shared workspace never does.
@@ -553,6 +655,161 @@ describe('session bridge host half', () => {
     assert.equal(done.kind, 'success')
     assert.match(done.text, /Removed 2 scratch project\(s\)/)
     assert.deepEqual(fixture.registered.map(workspace => workspace.id).sort(), ['ws-real', 'ws-shared', 'ws-used'])
+    assert.equal(readFileSync(file, 'utf8'), 'a file kept by its owner')
+  })
+
+  it('deletes scratch files only for the directory identity confirmed after preview', async () => {
+    const scratchRoot = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-files-')))
+    created.push(scratchRoot)
+    const folder = join(scratchRoot, 'dsh-session-drop')
+    const saved = join(scratchRoot, 'saved')
+    const link = join(scratchRoot, 'dsh-session-link')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'report.txt'), 'original report')
+    symlinkSync(folder, link)
+    const fixture = hostFixture({ scratchRoot })
+    fixture.registered.push(
+      { id: 'ws-drop', path: folder, title: 'disposable', sessionIds: [], attachSession: async () => {} },
+      { id: 'ws-link', path: link, title: 'alias', sessionIds: [], attachSession: async () => {} },
+    )
+    const run = rawInput => fixture.registeredCommands.get('scratch-clean')
+      .handler({ agent: fixture.agents.get(SELF), rawInput, signal: new AbortController().signal })
+
+    await run('files yes')
+    assert.equal(readFileSync(join(folder, 'report.txt'), 'utf8'), 'original report')
+    assert.equal(fixture.registered.length, 2)
+
+    assert.doesNotMatch((await run('files')).text, /to confirm/)
+    // A second registration aliasing the same directory protects it too.
+    fixture.registered.pop()
+    const external = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-external-')))
+    created.push(external)
+    const marker = join(external, 'keep.txt')
+    writeFileSync(marker, 'outside')
+    symlinkSync(external, join(folder, 'outside'))
+
+    const preview = await run('files')
+    assert.match(preview.text, /disposable/)
+    assert.ok(preview.text.includes(folder))
+    const confirm = preview.text.match(/\/scratch-clean files ([0-9a-f]{16})/u)?.[1]
+    assert.ok(confirm)
+
+    renameSync(folder, saved)
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'report.txt'), 'replacement report')
+    await run('files ' + confirm)
+    assert.equal(readFileSync(join(folder, 'report.txt'), 'utf8'), 'replacement report')
+    assert.equal(fixture.registered.length, 1)
+
+    symlinkSync(external, join(folder, 'outside'))
+    const reviewed = await run('files')
+    const updated = reviewed.text.match(/\/scratch-clean files ([0-9a-f]{16})/u)?.[1]
+    assert.ok(updated && updated !== confirm)
+    const outcome = await run('files ' + updated)
+    assert.equal(outcome.kind, 'success')
+    assert.equal(existsSync(folder), false)
+    assert.equal(readFileSync(join(saved, 'report.txt'), 'utf8'), 'original report')
+    assert.equal(readFileSync(marker, 'utf8'), 'outside')
+    assert.equal(fixture.registered.length, 0)
+  })
+
+  for (const mode of ['yes', 'files']) {
+    it('rechecks activity before each ' + mode + ' cleanup and handles cancellation', async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-activity-')))
+      created.push(root)
+      const fixture = hostFixture({ scratchRoot: root })
+      const registry = fixture.host.workspaceRegistry
+      const signal = new AbortController()
+      const run = rawInput => fixture.registeredCommands.get('scratch-clean').handler({ rawInput, signal: signal.signal })
+      const plan = async () => mode === 'yes' ? 'yes' : 'files ' + (await run('files')).text.match(/files ([0-9a-f]{16})/)[1]
+      const make = async (name, ids) => {
+        const path = join(root, 'dsh-' + name)
+        mkdirSync(path)
+        writeFileSync(join(path, 'work.txt'), name)
+        const ws = await registry.create(path, name)
+        ws.sessionIds.push(...ids)
+        return ws
+      }
+      const first = await make('first', [])
+      const busy = await make('busy', ['session-blank'])
+      const { items } = await fixture.host.sessionController.list({})
+      const blank = items.find(row => row.sessionId === 'session-blank')
+      const originalDelete = registry.delete
+      registry.delete = async id => {
+        const result = await originalDelete(id)
+        blank.running = true
+        return result
+      }
+      const outcome = await run(await plan())
+      assert.equal(outcome.kind, 'error')
+      assert.equal(registry.get(first.id), undefined)
+      assert.equal(existsSync(join(first.path, 'work.txt')), mode === 'yes')
+      assert.equal(readFileSync(join(busy.path, 'work.txt'), 'utf8'), 'busy')
+      assert.ok(registry.get(busy.id))
+
+      blank.running = false
+      const next = await make('next', [])
+      registry.delete = async id => {
+        const result = await originalDelete(id)
+        signal.abort()
+        return result
+      }
+      const cancelled = await run(await plan())
+      assert.equal(cancelled.kind, 'error')
+      assert.equal(registry.get(busy.id), undefined)
+      assert.equal(readFileSync(join(busy.path, 'work.txt'), 'utf8'), 'busy')
+      assert.ok(registry.get(next.id))
+      assert.equal(readFileSync(join(next.path, 'work.txt'), 'utf8'), 'next')
+      assert.equal((await run('yes')).kind, 'error')
+      assert.ok(registry.get(next.id))
+    })
+  }
+
+  it('keeps files when unregister declines or the reviewed path becomes a symlink during unregister', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-swap-')))
+    created.push(root)
+    const fixture = hostFixture({ scratchRoot: root })
+    const registry = fixture.host.workspaceRegistry
+    const path = join(root, 'dsh-test')
+    mkdirSync(path)
+    writeFileSync(join(path, 'keep'), 'original')
+    const ws = await registry.create(path, 'reviewed')
+    const run = rawInput => fixture.registeredCommands.get('scratch-clean').handler({ rawInput, signal: new AbortController().signal })
+    const code = (await run('files')).text.match(/files ([0-9a-f]{16})/)[1]
+    const originalDelete = registry.delete
+    registry.delete = async () => false
+    assert.equal((await run('files ' + code)).kind, 'error')
+    assert.equal(readFileSync(join(path, 'keep'), 'utf8'), 'original')
+    registry.delete = async id => {
+      assert.equal(id, ws.id)
+      renameSync(path, join(root, 'saved'))
+      symlinkSync(join(root, 'saved'), path)
+      return originalDelete(id)
+    }
+    assert.equal((await run('files ' + code)).kind, 'error')
+    assert.equal(readFileSync(join(path, 'keep'), 'utf8'), 'original')
+  })
+
+  it('preserves blank cold sessions with queued work or newly committed history', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-cold-')))
+    created.push(root)
+    const fixture = hostFixture({ scratchRoot: root })
+    const path = join(root, 'dsh-cold')
+    mkdirSync(path)
+    writeFileSync(join(path, 'keep'), 'work in queue')
+    const ws = await fixture.host.workspaceRegistry.create(path, 'cold')
+    ws.sessionIds.push('session-blank')
+    const run = rawInput => fixture.registeredCommands.get('scratch-clean').handler({ rawInput, signal: new AbortController().signal })
+    const values = { sessionListMetadata: { blank: true }, inbox: { 'next-turn': [], 'next-step': [] } }
+    fixture.host.sessionController.projections = async () => ({ values })
+    const code = (await run('files')).text.match(/files ([0-9a-f]{16})/)[1]
+    values.inbox['next-step'].push('pending work')
+    await run('files ' + code)
+    values.inbox['next-step'].pop()
+    values.sessionListMetadata.blank = false
+    await run('yes')
+    assert.ok(fixture.host.workspaceRegistry.get(ws.id))
+    assert.equal(readFileSync(join(path, 'keep'), 'utf8'), 'work in queue')
   })
 
   it('the /scratch-clean command reports when there is nothing to remove', async () => {

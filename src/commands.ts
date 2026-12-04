@@ -9,15 +9,13 @@
  * @module dsh-session-bridge/commands
  */
 
-import { realpath, rm } from 'node:fs/promises'
-import { basename, resolve, sep } from 'node:path'
-import { listSessionRows } from './catalog.ts'
+import { listSessionRows, type SessionRow } from './catalog.ts'
 import { deliverToSession } from './delivery.ts'
 import type { DeliveryMode } from './delivery.ts'
 import type { AgentLike, CommandInvocationLike, CommandResultLike, HostContext } from './dsh.ts'
-import { commandsOf, sessionControllerOf } from './dsh.ts'
+import { commandsOf } from './dsh.ts'
 import { createScratchSession } from './scratch.ts'
-import { workspaceRegistryOf } from './dsh.ts'
+import { cleanScratch } from './scratch-clean.ts'
 import type { ToolPolicy } from './tools.ts'
 
 /** Render one relative age for the session listing. */
@@ -31,21 +29,39 @@ function age(timestamp: number | undefined): string {
 }
 
 /** Render one session listing row for a human. */
-function rowLine(row: {
-  readonly sessionId: string
-  readonly title?: string
-  readonly cwd?: string
-  readonly live: boolean
-  readonly running: boolean
-  readonly updatedAt?: number
-  readonly origin?: string
-  readonly self: boolean
-}): string {
+function rowLine(row: SessionRow): string {
   const state = row.self ? 'you' : row.running ? 'running' : row.live ? 'live' : 'cold'
   const title = row.title === undefined ? '(untitled)' : row.title
   const where = row.cwd === undefined ? '' : `  ${row.cwd}`
   const child = row.origin === 'subagent' ? ' [subagent]' : ''
   return `• ${title}${child}\n  ${row.sessionId}\n  ${state} · ${age(row.updatedAt)}${where}`
+}
+
+/** Interpret the exact id or longest named span while preserving the message bytes. */
+function splitBridgeMessage(raw: string, first: string, words: Iterable<RegExpExecArray>, rows: readonly SessionRow[]) {
+  let target = first
+  let end = target.length
+  // An explicit ID wins. Otherwise choose the longest named span BEFORE
+  // resolving it, so ambiguity or self-delivery never selects a shorter title.
+  if (!rows.some(row => row.sessionId === target)) {
+    const titles = new Set(rows.flatMap(row => row.title ? [row.title.toLowerCase()] : []))
+    const longest = rows.reduce((n, row) => Math.max(n, row.title?.length ?? 0), 0)
+    let joined = target
+    for (const word of words) {
+      joined += ' ' + word[0]
+      if (joined.length > longest) break
+      const offset = word.index + word[0].length
+      const literal = raw.slice(0, offset)
+      const candidate = titles.has(literal.toLowerCase()) ? literal : joined
+      if (titles.has(candidate.toLowerCase())) {
+        target = candidate
+        end = offset
+      }
+    }
+  }
+  // Consume just the argument separator, keeping the message byte-for-byte.
+  const body = raw.slice(end).replace(/^(?:\r\n|\s)/u, '')
+  return { target, body }
 }
 
 /**
@@ -125,28 +141,7 @@ export function registerBridgeCommands(ctx: HostContext, policy: ToolPolicy): vo
       const usage = { kind: 'error', text: 'Usage: /bridge <session-id | title> <message>' } as const
       if (!first || !raw.slice(first[0].length).trim()) return usage
       const rows = await listSessionRows(ctx, agent.id)
-      let target = first[0]
-      let end = target.length
-      // An explicit ID wins. Otherwise choose the longest named span BEFORE
-      // resolving it, so ambiguity or self-delivery never selects a shorter title.
-      if (!rows.some(row => row.sessionId === target)) {
-        const titles = new Set(rows.flatMap(row => row.title ? [row.title.toLowerCase()] : []))
-        const longest = rows.reduce((n, row) => Math.max(n, row.title?.length ?? 0), 0)
-        let joined = target
-        for (const word of words) {
-          joined += ' ' + word[0]
-          if (joined.length > longest) break
-          const offset = word.index + word[0].length
-          const literal = raw.slice(0, offset)
-          const candidate = titles.has(literal.toLowerCase()) ? literal : joined
-          if (titles.has(candidate.toLowerCase())) {
-            target = candidate
-            end = offset
-          }
-        }
-      }
-      // Consume just the argument separator, keeping the message byte-for-byte.
-      const body = raw.slice(end).replace(/^(?:\r\n|\s)/u, '')
+      const { target, body } = splitBridgeMessage(raw, first[0], words, rows)
       if (!body.trim()) return usage
       if (body.length > policy.maxMessageChars) {
         return { kind: 'error', text: `Message exceeds ${policy.maxMessageChars} characters.` }
@@ -165,85 +160,8 @@ export function registerBridgeCommands(ctx: HostContext, policy: ToolPolicy): vo
 
   commands.register({
     name: 'scratch-clean',
-    description: 'Remove scratch projects that hold no sessions (add "yes" to actually delete)',
-    input: { hint: '[yes]' },
-    handler: async (invocation: CommandInvocationLike): Promise<CommandResultLike> => {
-      const registry = workspaceRegistryOf(ctx)
-      if (registry === undefined) {
-        return { kind: 'error', text: 'This Host exposes no workspace registry.' }
-      }
-      let root: string
-      try {
-        root = await realpath(resolve(policy.scratchRoot))
-      } catch (error) {
-        return { kind: 'error', text: `Cannot inspect scratch root: ${error instanceof Error ? error.message : String(error)}` }
-      }
-      // Only directories the bridge itself mints, and never a project outside
-      // the scratch root: this removes throwaways, not the user's work.
-      const isScratch = (path: string): boolean => {
-        const canonical = resolve(path)
-        return canonical.startsWith(`${root}${sep}`) && basename(canonical).startsWith('dsh-')
-          && basename(canonical) !== 'dsh-scratch'
-      }
-      // A scratch project is disposable when nothing has happened in it: it
-      // holds no sessions, or only blank ones. Clicking the New-Session row
-      // leaves exactly one blank session behind, so "no sessions" alone would
-      // never clean up the clutter this command exists for.
-      const blanks = new Set<string>()
-      try {
-        const listed = await sessionControllerOf(ctx)?.list({})
-        for (const summary of listed?.items ?? []) {
-          if (summary.blank) blanks.add(summary.sessionId)
-        }
-      } catch {
-        // Without the listing, only provably empty projects qualify.
-      }
-      const candidates = registry.list().filter(workspace =>
-        isScratch(workspace.path)
-        && workspace.sessionIds.every(sessionId => blanks.has(sessionId)))
-      if (candidates.length === 0) {
-        return { kind: 'success', text: 'No unused scratch projects to remove.' }
-      }
-      const lines = candidates.map(workspace => {
-        const held = workspace.sessionIds.length
-        return `  ${workspace.title}  →  ${workspace.path}${held === 0 ? '' : `  (${held} blank session${held === 1 ? '' : 's'})`}`
-      })
-      if (invocation.rawInput.trim().toLowerCase() !== 'yes') {
-        return {
-          kind: 'success',
-          text: [
-            `${candidates.length} unused scratch project(s) would be removed:`,
-            ...lines,
-            '',
-            'Folders are deleted too. Run /scratch-clean yes to do it.',
-          ].join('\n'),
-        }
-      }
-      const removed: string[] = []
-      const failed: string[] = []
-      for (const workspace of candidates) {
-        try {
-          await registry.delete(workspace.id)
-        } catch (error: unknown) {
-          failed.push(`${workspace.path}: ${error instanceof Error ? error.message : String(error)}`)
-          continue
-        }
-        // The registration is gone either way; a folder that refuses to delete
-        // is reported rather than retried, since the project already left the UI.
-        try {
-          await rm(workspace.path, { recursive: true, force: true })
-          removed.push(workspace.title)
-        } catch (error: unknown) {
-          failed.push(`${workspace.path} (project removed, folder kept): ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-      return {
-        kind: 'success',
-        text: [
-          `Removed ${removed.length} scratch project(s)${removed.length === 0 ? '' : `: ${removed.join(', ')}`}.`,
-          ...failed.length === 0 ? [] : ['', 'Problems:', ...failed.map(line => `  ${line}`)],
-        ].join('\n'),
-      }
-    },
+    description: 'Preview unused scratch workspaces, remove them from the sidebar, or explicitly delete their files',
+    input: { hint: '[yes | files [confirmation]]' },
+    handler: invocation => cleanScratch(ctx, policy.scratchRoot, invocation),
   })
 }

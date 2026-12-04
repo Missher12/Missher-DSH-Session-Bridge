@@ -71,7 +71,7 @@ export function createBridgeMessage(
       ...(senderTitle === undefined || senderTitle.length === 0 ? {} : { senderTitle }),
     },
   }
-  return deepFreeze(structuredClone(message))
+  return deepFreeze(message)
 }
 
 /**

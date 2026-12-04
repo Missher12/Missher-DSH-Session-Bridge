@@ -6,7 +6,7 @@
 
 Display and copy complete session IDs, list/read/message other sessions, and create scratch workspaces in DeepSeek Harness.
 
-- `@missher/dsh-session-bridge` **1.0.12** supports bundled deletion and workspace drag on official DSH 0.2.2-rc.5.
+- `@missher/dsh-session-bridge` **1.1.0** supports bundled deletion and workspace drag on official DSH 0.2.2-rc.5.
 - Session identity lives in the left sidebar session menu; the header no longer shows an extra ID control.
 - The sidebar menu also copies the full ID, the working directory and the session reference; every row carries a confirmed delete entry and can be dragged onto a sidebar workspace.
 - An independently removable Cordis Bundle; no companion compatibility package is required. This is not an official DeepSeek product.
@@ -27,23 +27,21 @@ The adapter only runs on reviewed implementations. The rc.3 legacy move API rema
 
 ## Install and update
 
-Select 1.0.12 on the [Releases page](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases) and download `missher-dsh-session-bridge-1.0.12.tgz` and `SHA256SUMS`. That page determines which versions and assets are available. The package includes compiled files; GitHub’s automatic source archive is not the plugin installer.
+Download `missher-dsh-session-bridge-1.1.0.tgz` and `SHA256SUMS` from the [1.1.0 release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0). Before upgrading from 1.0.12, note that its `/scratch-clean yes` also deletes the directories. In 1.1.0, `yes` unregisters the workspaces and keeps their files. Use `files` to preview and confirm file deletion separately.
 
 In the download directory, verify with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. The package includes compiled `lib` files and has no install scripts; users do not need a build environment.
 
 **Desktop:** open **Plugins → Add plugin** and select the local tarball or use the pinned URL below. Confirm the version and enabled `session-bridge` component. Reload as requested by the Host, or fully quit and reopen if required. Desktop owns its reserved `desktop` profile; use the application's plugin manager.
 
-The published URL follows the tag on the Release page:
-`https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.0.12/missher-dsh-session-bridge-1.0.12.tgz`.
-Until that asset exists, install from a local tarball's absolute path.
+Use the [pinned 1.1.0 download](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0/missher-dsh-session-bridge-1.1.0.tgz).
 
 **Web users with DSH CLI already installed:** install into your Web profile. This command does not modify Desktop's profile.
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.0.12.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.1.0.tgz
 ```
 
-Use separate `DSH_HOME` / `DSH_AGENTS_HOME` directories for initial testing. Do not enable the old `dsh-session-bridge`, the `session-bridge-dev` alias and the scoped package together: they register the same tools, including `session_list`. Keep the previous package/configuration and let active work finish before reloading an upgrade.
+Use separate `DSH_HOME` / `DSH_AGENTS_HOME` directories for initial testing. Running multiple instances, including the old `dsh-session-bridge` and the `session-bridge-dev` alias, causes duplicate tool registrations. In-place upgrades preserve configuration and data. Let active turns finish before updating, because a DSH reload invalidates replaced tool registrations in running steps.
 
 ## Use
 
@@ -79,10 +77,14 @@ Targets accept an exact ID, case-insensitive exact title or unique ID prefix. Am
 | `/sessions [filter]` | Lists session IDs and titles. |
 | `/bridge <ID or title> <message>` | Sends to the target; titles with spaces use the longest uniquely resolvable prefix. |
 | `/scratch [label]` | Creates a temporary-directory session. |
-| `/scratch-clean` | Previews eligible disposable scratch projects. |
-| `/scratch-clean yes` | Unregisters eligible projects and deletes their directories. |
+| `/scratch-clean` | Preview eligible workspaces and their paths. |
+| `/scratch-clean yes` | Remove eligible workspaces from the sidebar and keep their directories and files. |
+| `/scratch-clean files` | List directories eligible for permanent deletion and show a confirmation code. |
+| `/scratch-clean files <code>` | Unregister the listed workspaces and permanently delete the reviewed directories and all their contents. |
 
-Cleanup selects registered workspaces under the canonical `scratchRoot` whose directory names start with `dsh-` and have no nonblank sessions, always excluding the fixed `dsh-scratch` workspace. It does not check a plugin-created marker or the current `scratchPrefix`: other matching `dsh-*` workspaces can qualify, while custom prefixes not starting with `dsh-` do not. Files saved in selected directories are also deleted. Review the preview and preserve anything you need first.
+In 1.0.13, use the `files` preview first if you want to delete files. After `yes`, the folders leave the registry and can be handled in your file manager. The code covers the entire directory list. Deletion includes all contents present at execution. Review the new plan if a directory is replaced or the list changes. Cancellation stops subsequent workspaces. A directory already undergoing recursive deletion finishes as a unit.
+
+Cleanup selects registered workspaces under `scratchRoot` with names beginning with `dsh-` and only empty, idle sessions or no sessions. It preserves the fixed `dsh-scratch` workspace and its contents. Other workspaces matching these naming and activity rules can qualify. File deletion also skips symlink directories and directories shared by or containing another registered workspace.
 
 On the reviewed DSH 0.2.2-rc.3, rc.4, and rc.5 configurations, native actions, copied information, archive and deletion form separate menu groups with native icons. The Host owns the single Copy Session ID entry. Older Hosts retain the legacy menu contributions.
 

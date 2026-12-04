@@ -12,7 +12,7 @@
  */
 
 import { listSessionRows, resolveSessionRef, type SessionRow } from './catalog.ts'
-import type { AgentLike, HostContext } from './dsh.ts'
+import type { AgentLike, HostContext, SessionControllerLike } from './dsh.ts'
 import { info, sessionControllerOf } from './dsh.ts'
 import { createBridgeMessage, frameBridgedText } from './message.ts'
 
@@ -68,6 +68,20 @@ function stringifyError(error: unknown): string {
   return String(error)
 }
 
+/** Use the Host command when mounted so a cold Agent keeps its existing session identity. */
+async function enqueueWithController(
+  commands: NonNullable<SessionControllerLike['commands']>,
+  id: string, mode: DeliveryMode, message: ReturnType<typeof createBridgeMessage>,
+): Promise<void> {
+  const receipt = await commands.prompt({
+    requestId: message.id,
+    sessionId: id,
+    mode: mode === 'turn' ? 'queue' : 'steer',
+    content: message.content,
+  }, message.source)
+  if (receipt.accepted !== true) throw new Error('the Host did not accept the message')
+}
+
 /**
  * Deliver one text body from the sending Agent into another Session.
  *
@@ -117,13 +131,7 @@ export async function deliverToSession(
   let woke = false
   try {
     if (typeof commands?.prompt === 'function') {
-      // Native prompt restores the original identity, preset and effective cwd.
-      // create() can mint a different Session and must never be used to resume.
-      const receipt = await commands.prompt({
-        requestId: message.id, sessionId: targetId,
-        mode: mode === 'turn' ? 'queue' : 'steer', content: message.content,
-      }, message.source)
-      if (receipt.accepted !== true) throw new Error('the Host did not accept the message')
+      await enqueueWithController(commands, targetId, mode, message)
       woke = !wasLive
     } else {
       const live = await ensureLive(ctx, targetId)

@@ -1,9 +1,10 @@
 /** Native context-menu contributions on Hosts that no longer use legacy row cells. */
 import { IconFolderCloseRegular, IconLinkOutlineRegular, IconTrashOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ClientContextLike } from './index.js'
+import type { ClientContextLike } from './context.js'
 import type { createSessionCopyActions } from './session-menu.js'
-import { readSessionDeleteCapability } from './session-delete.js'
-import type { createSessionDeleteActions, SessionDeleteCapability } from './session-delete.js'
+import type { createSessionDeleteActions } from './session-delete.js'
+import { watchSessionDeleteCapability } from './delete-capability.js'
+import type { SessionDeleteCapability } from './delete-capability.js'
 import { NS } from './locales.js'
 
 interface Source {
@@ -33,25 +34,19 @@ export interface SessionContextMenus {
 function deletionCapability() {
   const listeners = new Set<() => void>()
   let status: SessionDeleteCapability | 'checking' = 'checking'
-  let controller: AbortController | undefined
+  let stop: (() => void) | undefined
   return {
     getSnapshot: () => status,
     subscribe(listener: () => void) {
       listeners.add(listener)
       if (listeners.size === 1) {
         status = 'checking'
-        const request = controller = new AbortController()
-        const timer = setTimeout(() => { publish('error'); request.abort() }, 10_000)
-        const publish = (value: SessionDeleteCapability): void => {
-          if (request.signal.aborted) return
+        stop = watchSessionDeleteCapability(value => {
           status = value
           for (const notify of listeners) notify()
-        }
-        void readSessionDeleteCapability(request.signal).then(publish, () => { publish('error') })
-          .finally(() => { clearTimeout(timer) })
-        request.signal.addEventListener('abort', () => { clearTimeout(timer) }, { once: true })
+        })
       }
-      return () => { listeners.delete(listener); if (listeners.size === 0) controller?.abort() }
+      return () => { listeners.delete(listener); if (listeners.size === 0) stop?.() }
     },
   }
 }

@@ -8,7 +8,8 @@
  * @module dsh-session-bridge/prompt
  */
 
-import type { AgentLike } from './dsh.ts'
+import type { AgentLike, HostContext } from './dsh.ts'
+import { systemPromptOf, warn } from './dsh.ts'
 
 /** Policy the prompt text discloses. */
 export interface PromptPolicy {
@@ -52,4 +53,39 @@ export function bridgePromptText(agent: AgentLike, policy: PromptPolicy): string
     )
   }
   return lines.join('\n')
+}
+
+/** Own each prompt contribution for the lifetime of its Agent and this plugin. */
+export function registerBridgePrompt(ctx: HostContext, policy: PromptPolicy): void {
+  const installed = new Map<AgentLike, () => void>()
+  const install = (agent: AgentLike): void => {
+    if (installed.has(agent) || agent.ctx === undefined) return
+    const scoped = systemPromptOf(agent.ctx)
+    if (scoped === undefined) return
+    try {
+      installed.set(agent, scoped.section({
+        name: 'session-bridge:policy',
+        // Sit just behind the delegation tooling the bridge complements.
+        order: scoped.getSectionOrder('TOOL_SUBAGENT') + 10,
+        text: bridgePromptText(agent, policy),
+      }))
+    } catch (error) {
+      warn(ctx, `session-bridge: could not install the prompt section for "${agent.id}": ${String(error)}`)
+    }
+  }
+
+  for (const agent of ctx.agents?.list() ?? []) install(agent)
+  ctx.on('agent/created', ((payload: { readonly agent?: AgentLike }) => {
+    if (payload?.agent !== undefined) install(payload.agent)
+  }) as never)
+  ctx.on('agent/disposed', ((payload: { readonly agent?: AgentLike }) => {
+    const agent = payload?.agent
+    if (agent === undefined) return
+    installed.get(agent)?.()
+    installed.delete(agent)
+  }) as never)
+  ctx.effect(() => () => {
+    for (const dispose of installed.values()) dispose()
+    installed.clear()
+  }, 'session-bridge: prompt sections')
 }

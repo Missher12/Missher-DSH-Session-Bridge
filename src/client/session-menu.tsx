@@ -1,4 +1,5 @@
 /** Sidebar copy actions and a notice that survives the row menu closing. */
+import { createActionState } from './action-state.js'
 import { useSyncExternalStore } from 'react'
 import { IconCopyOutlineRegular, IconFolderCloseRegular, IconLinkOutlineRegular, MenuItemButton, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { copyPayload, writeClipboard } from './clipboard.js'
@@ -52,31 +53,21 @@ export function createSessionCopyActions(
   write: (value: string) => Promise<CopyOutcome> = writeClipboard,
   getRemote?: () => SessionProjectionReader | undefined,
 ) {
-  const listeners = new Set<() => void>()
-  let notice: CopyNotice | null = null
+  const { getSnapshot, subscribe, publish, dispose, isDisposed } = createActionState<CopyNotice | null>(null)
   let sequence = 0
-  let disposed = false
-  const publish = (value: CopyNotice | null): void => {
-    if (disposed) return
-    notice = value
-    for (const listener of listeners) listener()
-  }
   return {
-    getSnapshot: () => notice,
-    subscribe(listener: () => void) {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
+    getSnapshot,
+    subscribe,
     dismiss: () => { publish(null) },
-    dispose() { disposed = true; listeners.clear(); notice = null },
+    dispose,
     async copy(kind: SessionCopyKind, sessionId: string): Promise<void> {
-      if (disposed) return
+      if (isDisposed()) return
       const request = ++sequence
       let cwd: string | undefined
       if (kind === 'cwd') {
         try { cwd = await currentDirectory(sessions, sessionId, getRemote?.()) }
         catch { /* A failed current lookup must not copy a stale path. */ }
-        if (disposed || request !== sequence) return
+        if (isDisposed() || request !== sequence) return
       }
       const payload = copyPayload(kind, sessionId, cwd)
       if (payload === undefined) {

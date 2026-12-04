@@ -1,3 +1,4 @@
+import { createActionState } from './action-state.js'
 import { useSyncExternalStore } from 'react'
 import { Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SESSION_MOVE_PATH } from '../session-move-wire.js'
@@ -47,21 +48,14 @@ function moveErrorKey(code: string | undefined): SessionBridgeKey {
  * @param onMoved - optional refresh hook run after the Host confirms the move.
  */
 export function createSessionMoveActions(send: typeof fetch = fetch, onMoved?: () => void) {
-  const listeners = new Set<() => void>()
-  let state: MoveState | null = null
-  let disposed = false
-  const publish = (next: MoveState | null): void => {
-    if (disposed) return
-    state = next
-    for (const listener of listeners) listener()
-  }
+  const { getSnapshot, subscribe, publish, dispose, isDisposed } = createActionState<MoveState | null>(null)
   return {
-    getSnapshot: () => state,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
-    dismiss() { if (state?.phase !== 'pending') publish(null) },
-    dispose() { disposed = true; listeners.clear(); state = null },
+    getSnapshot,
+    subscribe,
+    dismiss() { if (getSnapshot()?.phase !== 'pending') publish(null) },
+    dispose,
     async moveTo(sessionId: string, targetWorkspaceId: string): Promise<void> {
-      if (disposed || state?.phase === 'pending' || sessionId.length === 0 || targetWorkspaceId.length === 0) return
+      if (isDisposed() || getSnapshot()?.phase === 'pending' || sessionId.length === 0 || targetWorkspaceId.length === 0) return
       publish({ sessionId, targetWorkspaceId, phase: 'pending' })
       try {
         const response = await send(SESSION_MOVE_PATH.slice(1), {

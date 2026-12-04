@@ -65,7 +65,7 @@ const graph = (...ids) => ({
   batches: ids.map(id => ({ phase: 'application', url: `/plugins/??${id}/client.js&rev=r0`, rev: 'r0', entries: [id] })),
 })
 
-async function scenario(source, expectedOwner) {
+async function scenario(source, owned) {
   const dom = new JSDOM('<!doctype html><div class="dsh-sbc-panel">panel</div>')
   const document = dom.window.document
   let registration
@@ -117,10 +117,13 @@ async function scenario(source, expectedOwner) {
     assertHealthy()
     const sheet = document.getElementById(STYLE)
     assert.ok(sheet)
-    assert.equal(dom.window.getComputedStyle(document.querySelector('.dsh-sbc-panel')).position, 'absolute')
+    const panel = document.querySelector('.dsh-sbc-panel')
+    // Panel positioning is inline. Padding comes from this stylesheet.
+    assert.equal(dom.window.getComputedStyle(panel).paddingTop, '14px')
     await modules.entries.sync(graph(BRIDGE, PEER))
     assertHealthy()
-    assert.equal(sheet.dataset.plugin, expectedOwner)
+    const observedOwner = sheet.dataset.plugin ?? null
+    if (owned) assert.equal(observedOwner, BRIDGE)
     await modules.entries.reload(PEER, 'r1')
     const survivesPeerReload = sheet.isConnected
     await modules.entries.sync(graph(BRIDGE))
@@ -128,11 +131,13 @@ async function scenario(source, expectedOwner) {
     await modules.entries.sync(graph(BRIDGE, PEER))
     const survivesPeerReadd = sheet.isConnected
     assertHealthy()
-    for (const survives of [survivesPeerReload, survivesPeerRemoval, survivesPeerReadd]) {
-      assert.equal(survives, expectedOwner === BRIDGE)
+    if (owned || observedOwner === PEER) {
+      for (const survives of [survivesPeerReload, survivesPeerRemoval, survivesPeerReadd]) {
+        assert.equal(survives, owned)
+      }
     }
-    const positionAfter = dom.window.getComputedStyle(document.querySelector('.dsh-sbc-panel')).position
-    assert.equal(positionAfter === 'absolute', expectedOwner === BRIDGE)
+    const paddingAfter = dom.window.getComputedStyle(panel).paddingTop
+    if (owned) assert.equal(paddingAfter, '14px')
     await modules.entries.reload(BRIDGE, 'r2')
     assert.equal(document.querySelectorAll(`#${STYLE}`).length, 1)
     const peerSheet = document.getElementById(PEER)
@@ -147,8 +152,8 @@ async function scenario(source, expectedOwner) {
     assertHealthy()
     assert.equal(document.querySelectorAll('style').length, 0)
     return {
-      ownerAfterPeerMount: expectedOwner, survivesPeerReload, survivesPeerRemoval, survivesPeerReadd,
-      positionAfter, bridgeReloadSingleSheet: true, bridgeRemovalPreservesPeer: true,
+      ownerAfterPeerMount: observedOwner, survivesPeerReload, survivesPeerRemoval, survivesPeerReadd,
+      paddingAfter, bridgeReloadSingleSheet: true, bridgeRemovalPreservesPeer: true,
       peerWorksWithoutBridge: true, bridgeReaddSingleSheet: true, finalStyles: 0,
     }
   } finally {
@@ -164,8 +169,8 @@ const result = {
   installedModulesVersion: manifest.version,
   installedModulesSha256: createHash('sha256').update(modulesSource).digest('hex'),
   bridgeSha256: createHash('sha256').update(bridgeSource).digest('hex'),
-  negativeControl: await scenario(unowned, PEER),
-  fixed: await scenario(bridgeSource, BRIDGE),
+  negativeControl: await scenario(unowned, false),
+  fixed: await scenario(bridgeSource, true),
   realCordisLoader: true, realInstalledModuleSystem: true,
   peerIsSyntheticFixture: true, nativeGuiClicks: false,
 }

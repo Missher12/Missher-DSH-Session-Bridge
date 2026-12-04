@@ -1,16 +1,10 @@
 /**
- * Session discovery and transcript reading.
- *
- * Everything the bridge knows about *other* sessions comes from the Host's own
- * read-only surfaces — `ctx.sessionController.list` for the grouped listing
- * (which is the same projection the Web sidebar shows) and
- * `ctx.sessionQuery.readSurface` for a Session's current model-visible
- * conversation. The bridge never resumes a Session to look at it, so listing
- * and reading are side-effect free.
+ * Resolve Session references against the Host's grouped Session listing.
  *
  * @module dsh-session-bridge/catalog
  */
 import type { AgentLike, HostContext, SessionHeaderLike } from './dsh.ts';
+export type { Transcript, TranscriptTurn } from './session-read.ts';
 /** One Session as the bridge presents it to a model or a human. */
 export interface SessionRow {
     readonly sessionId: string;
@@ -31,28 +25,6 @@ export interface SessionRow {
     /** Whether this row is the Session asking. */
     readonly self: boolean;
 }
-/** One projected conversation turn. */
-export interface TranscriptTurn {
-    readonly role: 'user' | 'assistant' | 'context';
-    readonly text: string;
-    /** `source.kind` of a user-role turn, when the log records one. */
-    readonly source?: string;
-}
-/** A bounded read of one Session's current conversation. */
-export interface Transcript {
-    readonly sessionId: string;
-    readonly header: SessionHeaderLike;
-    readonly title?: string;
-    readonly cwd?: string;
-    readonly live: boolean;
-    readonly running: boolean;
-    /** Oldest-first retained turns. */
-    readonly turns: readonly TranscriptTurn[];
-    /** Total user/assistant turns observed before retention. */
-    readonly totalTurns: number;
-    /** Whether the oldest turns were dropped to fit `maxTurns`. */
-    readonly truncated: boolean;
-}
 /**
  * List every Session the Host knows about, newest activity first.
  *
@@ -67,20 +39,6 @@ export interface Transcript {
  * an empty Host: "no Sessions" and "cannot see Sessions" must stay distinct.
  */
 export declare function listSessionRows(ctx: HostContext, selfId: string): Promise<SessionRow[]>;
-/**
- * Project one Session's current model-visible conversation into bounded turns.
- *
- * Tool results, reasoning, and injected system/developer context are excluded:
- * a peer Session wants the conversation, not the transcript of someone else's
- * file reads.
- *
- * @param ctx - Host context.
- * @param session - the resolved row from this operation's current Host listing.
- * @param maxTurns - maximum retained turns, newest kept.
- * @returns the bounded transcript.
- * @throws when the Session is unknown to the Host.
- */
-export declare function readTranscript(ctx: HostContext, session: SessionRow, maxTurns: number): Promise<Transcript>;
 /** One resolved Session reference. */
 export type SessionRefResolution = {
     readonly ok: true;

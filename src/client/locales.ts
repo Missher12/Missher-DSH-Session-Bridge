@@ -134,3 +134,13 @@ export const en: Record<SessionBridgeKey, string> = {
   'picker.errorTitle': 'Could not complete',
   'picker.scratchHint': 'Reuse one temporary folder and a workspace named "Outside a workspace", leaving existing projects unchanged.',
 }
+
+export type Translate = (key: SessionBridgeKey, params?: Record<string, string | number>) => string
+
+export function translateBridgeText(t: Translate | undefined, key: SessionBridgeKey, params?: Record<string, string | number>): string {
+  if (t !== undefined) return t(key, params)
+  const pattern = en[key]
+  if (params === undefined) return pattern
+  return pattern.replace(/\{(\w+)\}/g, (match, name: string) =>
+    params[name] === undefined ? match : String(params[name]))
+}
