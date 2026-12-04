@@ -88,6 +88,7 @@ function noSessionListingReason(controller: unknown, query: unknown): string {
  *
  * @param ctx - Host context.
  * @param selfId - the asking Session's id, marked `self` and sorted first.
+ * @param signal - cancellation for the Host listing.
  * @returns all rows; callers apply display limits after filtering or resolving.
  * @throws when this Host provides neither listing seam, rather than reporting
  * an empty Host: "no Sessions" and "cannot see Sessions" must stay distinct.
@@ -95,7 +96,9 @@ function noSessionListingReason(controller: unknown, query: unknown): string {
 export async function listSessionRows(
   ctx: HostContext,
   selfId: string,
+  signal?: AbortSignal,
 ): Promise<SessionRow[]> {
+  signal?.throwIfAborted()
   const controller = sessionControllerOf(ctx)
   const query = sessionQueryOf(ctx)
   const canList = callable(controller, 'list')
@@ -104,7 +107,8 @@ export async function listSessionRows(
 
   const rows: SessionRow[] = []
   if (canList) {
-    const listed = await (controller as NonNullable<typeof controller>).list({})
+    const listed = await (controller as NonNullable<typeof controller>).list({}, signal)
+    signal?.throwIfAborted()
     for (const summary of listed.items) {
       const title = summaryTitle(summary)
       const projectedCwd = summary.projections?.values?.['workingDirectory']
@@ -122,7 +126,9 @@ export async function listSessionRows(
       })
     }
   } else {
-    for (const record of await (query as NonNullable<typeof query>).listSessions()) {
+    const records = await (query as NonNullable<typeof query>).listSessions(signal)
+    signal?.throwIfAborted()
+    for (const record of records) {
       rows.push({
         sessionId: record.header.id,
         ...(record.header.cwd === undefined ? {} : { cwd: record.header.cwd }),

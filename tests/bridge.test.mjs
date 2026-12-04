@@ -127,12 +127,12 @@ function fakeHost({ summaries, surfacesById, agents, scratchRoot }) {
 }
 
 /** Resolve one registered tool's execute with decoded arguments. */
-async function callTool(registeredTools, toolName, args, agent) {
+async function callTool(registeredTools, toolName, args, agent, signal = new AbortController().signal) {
   const tool = registeredTools.get(toolName)
   assert.ok(tool, `tool ${toolName} was registered`)
   // Mirror the registry's decode: JSON round-trip through the declared schema.
   const decoded = JSON.parse(JSON.stringify(args))
-  return await tool.execute(decoded, { agent, signal: new AbortController().signal })
+  return await tool.execute(decoded, { agent, signal })
 }
 
 /* ------------------------------------------------------------------ fixtures */
@@ -504,6 +504,47 @@ describe('session bridge host half', () => {
     assert.equal(deliveries.length, 0)
   })
 
+  for (const entry of ['session_send', '/bridge']) {
+    it(`${entry} stops before delivery when canceled during destination lookup`, async () => {
+      const { host, agents, registeredTools, registeredCommands } = hostFixture()
+      const cancellation = new AbortController()
+      const list = host.sessionController.list
+      const lookup = Promise.withResolvers()
+      const resume = Promise.withResolvers()
+      let received = 0
+      host.sessionController.list = async () => {
+        lookup.resolve()
+        await resume.promise
+        return list()
+      }
+      host.sessionController.commands = { prompt: async () => { received++; return { accepted: true } } }
+      const agent = agents.get(SELF)
+      const work = entry === 'session_send'
+        ? callTool(registeredTools, entry, { session_id: PEER, message: 'fixture message' }, agent, cancellation.signal)
+        : registeredCommands.get('bridge').handler({ agent, rawInput: PEER + ' fixture message', signal: cancellation.signal })
+      const canceled = assert.rejects(work, { name: 'AbortError' })
+      await lookup.promise
+      cancellation.abort()
+      resume.resolve()
+      await canceled
+      assert.equal(received, 0)
+    })
+  }
+
+  it('session_send does not enqueue a message when legacy resume completes after cancellation', async () => {
+    deliveries.length = 0
+    const { host, registeredTools, agents } = hostFixture()
+    const cancellation = new AbortController()
+    const resume = host.agents.resume
+    host.agents.resume = async options => {
+      cancellation.abort()
+      return resume(options)
+    }
+    await assert.rejects(callTool(registeredTools, 'session_send', { session_id: COLD, message: 'fixture message' },
+      agents.get(SELF), cancellation.signal), { name: 'AbortError' })
+    assert.deepEqual(deliveries, [])
+  })
+
   it('session_send refuses a cold session when the policy forbids waking it', async () => {
     deliveries.length = 0
     const fresh = hostFixture()
@@ -545,6 +586,66 @@ describe('session bridge host half', () => {
     assert.equal(value.mode, 'session')
     assert.match(value.session_id, /^session-created-/)
     assert.equal(agents.get(value.session_id).session.header.cwd, '/tmp/from-workspace')
+  })
+
+  for (const entry of ['session_scratch', '/scratch']) {
+    it(`${entry} stops after a canceled workspace registration and preserves its files`, async () => {
+      const scratchRoot = mkdtempSync(join(tmpdir(), 'bridge-canceled-scratch-'))
+      created.push(scratchRoot)
+      const { host, registeredTools, registeredCommands, agents, registered } = hostFixture({ scratchRoot })
+      const cancellation = new AbortController()
+      const create = host.workspaceRegistry.create
+      const existing = await create(scratchRoot, 'Existing workspace')
+      let saved
+      let sessionsCreated = 0
+      host.workspaceRegistry.create = async (path, title) => {
+        const workspace = await create(path, title)
+        saved = join(path, 'retained.txt')
+        writeFileSync(saved, 'keep these bytes')
+        cancellation.abort()
+        return workspace
+      }
+      const createSession = host.sessionController.create
+      host.sessionController.create = async request => { sessionsCreated++; return createSession(request) }
+      const agent = agents.get(SELF)
+      const work = entry === 'session_scratch'
+        ? callTool(registeredTools, entry, { mode: 'session' }, agent, cancellation.signal)
+        : registeredCommands.get('scratch').handler({ agent, rawInput: 'fixture label', signal: cancellation.signal })
+      await assert.rejects(work, { name: 'AbortError' })
+      assert.equal(sessionsCreated, 0)
+      assert.deepEqual(registered, [existing])
+      assert.equal(readFileSync(saved, 'utf8'), 'keep these bytes')
+    })
+  }
+
+  it('preserves a scratch workspace that acquired a session before cancellation', async () => {
+    const scratchRoot = mkdtempSync(join(tmpdir(), 'bridge-canceled-adopted-'))
+    created.push(scratchRoot)
+    const { host, registeredTools, registered } = hostFixture({ scratchRoot })
+    const cancellation = new AbortController()
+    const create = host.workspaceRegistry.create
+    host.workspaceRegistry.create = async (path, title) => {
+      const workspace = await create(path, title)
+      workspace.sessionIds.push(PEER)
+      cancellation.abort()
+      return workspace
+    }
+    await assert.rejects(callTool(registeredTools, 'session_scratch', { mode: 'directory' }, undefined, cancellation.signal),
+      { name: 'AbortError' })
+    assert.equal(registered.length, 1)
+    assert.deepEqual(registered[0].sessionIds, [PEER])
+  })
+
+  it('preserves the existing registration when scratch creation reuses it and is canceled', async () => {
+    const scratchRoot = mkdtempSync(join(tmpdir(), 'bridge-canceled-reused-'))
+    created.push(scratchRoot)
+    const { host, registeredTools, registered } = hostFixture({ scratchRoot })
+    const cancellation = new AbortController()
+    const existing = await host.workspaceRegistry.create(scratchRoot, 'Pre-existing workspace')
+    host.workspaceRegistry.create = async () => { cancellation.abort(); return existing }
+    await assert.rejects(callTool(registeredTools, 'session_scratch', { mode: 'directory' }, undefined, cancellation.signal),
+      { name: 'AbortError' })
+    assert.deepEqual(registered, [existing])
   })
 
   it('the /sessions command lists ids a human can copy', async () => {

@@ -82,8 +82,9 @@ export function registerBridgeCommands(ctx: HostContext, policy: ToolPolicy): vo
       const selfId = invocation.agent?.id ?? ''
       let rows: Awaited<ReturnType<typeof listSessionRows>>
       try {
-        rows = await listSessionRows(ctx, selfId)
+        rows = await listSessionRows(ctx, selfId, invocation.signal)
       } catch (error) {
+        invocation.signal?.throwIfAborted()
         // A Host that cannot list sessions at all is a different answer from a
         // Host with no sessions, and the human reading the command result is the
         // one who can act on the difference.
@@ -113,7 +114,7 @@ export function registerBridgeCommands(ctx: HostContext, policy: ToolPolicy): vo
         prefix: policy.scratchPrefix,
         registerWorkspace: policy.registerScratchWorkspace,
         ...(label.length === 0 ? {} : { label }),
-      })
+      }, invocation.signal)
       return {
         kind: 'success',
         text: [
@@ -140,14 +141,17 @@ export function registerBridgeCommands(ctx: HostContext, policy: ToolPolicy): vo
       const first = words.next().value
       const usage = { kind: 'error', text: 'Usage: /bridge <session-id | title> <message>' } as const
       if (!first || !raw.slice(first[0].length).trim()) return usage
-      const rows = await listSessionRows(ctx, agent.id)
+      const rows = await listSessionRows(ctx, agent.id, invocation.signal)
       const { target, body } = splitBridgeMessage(raw, first[0], words, rows)
       if (!body.trim()) return usage
       if (body.length > policy.maxMessageChars) {
         return { kind: 'error', text: `Message exceeds ${policy.maxMessageChars} characters.` }
       }
       const mode: DeliveryMode = 'steer'
-      const result = await deliverToSession(ctx, agent, target, body, mode, { wakeColdSessions: policy.wakeColdSessions }, rows)
+      const result = await deliverToSession(ctx, agent, target, body, mode, {
+        wakeColdSessions: policy.wakeColdSessions,
+        signal: invocation.signal,
+      }, rows)
       if (!result.delivered) {
         return { kind: 'error', text: `Not delivered to ${result.sessionId}: ${result.reason ?? 'unknown reason'}` }
       }

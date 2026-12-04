@@ -52,7 +52,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
       const caller = callerOf(exec, 'session_list')
       const includeSubagents = optionalBoolean(args, 'include_subagents', false)
       const limit = optionalCount(args, 'limit', policy.maxListedSessions, 200)
-      const rows = await listSessionRows(ctx, caller.id)
+      const rows = await listSessionRows(ctx, caller.id, exec.signal)
       const filtered = includeSubagents ? rows : rows.filter(row => row.origin !== 'subagent')
       const sessions = filtered.slice(0, limit).map(row => ({
         session_id: row.sessionId,
@@ -109,6 +109,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
       const mode = optionalEnum<DeliveryMode>(args, 'mode', ['steer', 'turn'], 'steer')
       const result = await deliverToSession(ctx, caller, sessionId, message, mode, {
         wakeColdSessions: policy.wakeColdSessions,
+        signal: exec.signal,
       })
       return {
         session_id: result.sessionId,
@@ -131,7 +132,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
       + 'generated artifacts, and anything that should not land in the user\'s project.',
     parameters: SCRATCH_PARAMETERS,
     output: SCRATCH_OUTPUT,
-    async execute(args) {
+    async execute(args, exec) {
       const mode = optionalEnum(args, 'mode', ['session', 'directory'] as const, 'session')
       const label = optionalString(args, 'label')
       const options: ScratchOptions = {
@@ -141,7 +142,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
         ...(label === undefined ? {} : { label }),
       }
       if (mode === 'directory') {
-        const directory = await createScratchDirectory(ctx, options)
+        const directory = await createScratchDirectory(ctx, options, exec.signal)
         return {
           mode,
           path: directory.path,
@@ -149,7 +150,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
           ...(directory.workspaceTitle === undefined ? {} : { workspace_title: directory.workspaceTitle }),
         }
       }
-      const created = await createScratchSession(ctx, options)
+      const created = await createScratchSession(ctx, options, exec.signal)
       return {
         mode,
         path: created.path,

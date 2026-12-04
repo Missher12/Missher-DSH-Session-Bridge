@@ -19,8 +19,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import type { HostContext } from './dsh.ts'
-import { sessionControllerOf, workspaceRegistryOf } from './dsh.ts'
+import type { HostContext, WorkspaceLike, WorkspaceRegistryLike } from './dsh.ts'
+import { sessionControllerOf, warn, workspaceRegistryOf } from './dsh.ts'
 
 /** Where and how one scratch directory is created. */
 export interface ScratchOptions {
@@ -74,33 +74,70 @@ function cleanLabel(label: string | undefined): string | undefined {
  *
  * @param ctx - Host context.
  * @param options - root, prefix, and whether to register a Workspace.
+ * @param signal - cancellation before submitting new work to the Host.
  * @returns the created directory and its Workspace registration, when any.
  */
 export async function createScratchDirectory(
   ctx: HostContext,
   options: ScratchOptions,
+  signal?: AbortSignal,
 ): Promise<ScratchDirectory> {
+  return withScratchDirectory(ctx, options, signal, directory => directory)
+}
+
+async function withScratchDirectory<T>(
+  ctx: HostContext,
+  options: ScratchOptions,
+  signal: AbortSignal | undefined,
+  finish: (directory: ScratchDirectory) => T | Promise<T>,
+): Promise<T> {
+  signal?.throwIfAborted()
   const root = resolve(options.root)
   await mkdir(root, { recursive: true })
+  signal?.throwIfAborted()
   const path = await mkdtemp(join(root, options.prefix))
+  signal?.throwIfAborted()
   const label = cleanLabel(options.label)
   const createdAt = new Date().toISOString()
   await writeFile(
     join(path, '.dsh-scratch.json'),
     `${JSON.stringify({ kind: 'dsh-scratch', createdAt, label: label ?? null, plugin: 'dsh-session-bridge' }, null, 2)}\n`,
-    'utf8',
+    { encoding: 'utf8', signal },
   ).catch(() => undefined)
+  signal?.throwIfAborted()
 
-  if (!options.registerWorkspace) return { path }
-  const registry = workspaceRegistryOf(ctx)
-  if (registry === undefined) return { path }
+  const registry = options.registerWorkspace ? workspaceRegistryOf(ctx) : undefined
+  if (registry === undefined) return finish({ path })
+  const title = label === undefined ? `scratch · ${basename(path)}` : `${label} · ${basename(path)}`
+  const existing = signal === undefined ? undefined : new Set(registry.list().map(workspace => workspace.id))
+  let workspace: WorkspaceLike | undefined
+  signal?.throwIfAborted()
   try {
-    const title = label === undefined ? `scratch · ${basename(path)}` : `${label} · ${basename(path)}`
-    const workspace = await registry.create(path, title)
-    return { path: workspace.path, workspaceId: workspace.id, workspaceTitle: workspace.title }
-  } catch (error) {
+    workspace = await registry.create(path, title)
+  } catch {
     // Registration is a convenience; the scratch directory is still usable ungrouped.
-    return { path }
+  }
+  if (signal?.aborted && workspace !== undefined && existing?.has(workspace.id) === false) {
+    await releaseUnusedScratchWorkspace(ctx, registry, workspace, title)
+  }
+  signal?.throwIfAborted()
+
+  return finish(workspace === undefined ? { path } : {
+    path: workspace.path, workspaceId: workspace.id, workspaceTitle: workspace.title,
+  })
+}
+
+/** Undo only this operation's unused registration. The Host keeps all files and logs. */
+async function releaseUnusedScratchWorkspace(
+  ctx: HostContext, registry: WorkspaceRegistryLike, workspace: WorkspaceLike, title: string,
+): Promise<void> {
+  try {
+    const current = registry.get(workspace.id)
+    if (current?.path === workspace.path && current.title === title && current.sessionIds.length === 0) {
+      await registry.delete(current.id)
+    }
+  } catch (error) {
+    warn(ctx, `session-bridge: could not unregister canceled scratch workspace "${workspace.id}": ${String(error)}`)
   }
 }
 
@@ -114,28 +151,31 @@ export async function createScratchDirectory(
  *
  * @param ctx - Host context.
  * @param options - root, prefix, workspace registration, and label.
+ * @param signal - cancellation before submitting new work to the Host.
  * @returns the new Session's identity and location.
  * @throws when no Host capability can create a Session.
  */
 export async function createScratchSession(
   ctx: HostContext,
   options: ScratchOptions,
+  signal?: AbortSignal,
 ): Promise<ScratchSession> {
-  const directory = await createScratchDirectory(ctx, options)
-  const controller = sessionControllerOf(ctx)
-  const grouped = directory.workspaceId !== undefined
-  let sessionId: string
-  if (controller !== undefined) {
-    const request = directory.workspaceId === undefined ? { cwd: directory.path } : { workspaceId: directory.workspaceId }
-    sessionId = (await controller.create(request)).sessionId
-  } else {
-    if (ctx.agents === undefined) {
-      throw new Error('session bridge cannot create a session: this Host exposes neither the Session Controller nor the Agent registry')
+  return withScratchDirectory(ctx, options, signal, async directory => {
+    const controller = sessionControllerOf(ctx)
+    const grouped = directory.workspaceId !== undefined
+    let sessionId: string
+    if (controller !== undefined) {
+      const request = directory.workspaceId === undefined ? { cwd: directory.path } : { workspaceId: directory.workspaceId }
+      sessionId = (await controller.create(request)).sessionId
+    } else {
+      if (ctx.agents === undefined) {
+        throw new Error('session bridge cannot create a session: this Host exposes neither the Session Controller nor the Agent registry')
+      }
+      sessionId = `session-${randomUUID()}`
+      await ctx.agents.create({ sessionId, meta: { cwd: directory.path } })
     }
-    sessionId = `session-${randomUUID()}`
-    await ctx.agents.create({ sessionId, meta: { cwd: directory.path } })
-  }
-  return { sessionId, ...directory, grouped }
+    return { sessionId, ...directory, grouped }
+  })
 }
 
 /** The default scratch root: `/tmp` where it exists, the platform temp directory otherwise. */

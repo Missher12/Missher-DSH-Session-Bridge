@@ -6,7 +6,7 @@ import { it } from 'node:test'
 const source = readFileSync(new URL('../lib/client/index.js', import.meta.url), 'utf8')
 let client
 let request
-runInNewContext(source, { AbortSignal, fetch: (...args) => request(...args), window: { __ModuleLoader__: { load({ factory }) {
+runInNewContext(source, { AbortController, AbortSignal, fetch: (...args) => request(...args), window: { __ModuleLoader__: { load({ factory }) {
   client = factory(id => {
     if (['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'].includes(id)) return {}
     throw new Error(`Unapproved runtime import: ${id}`)
@@ -374,4 +374,54 @@ it('shows the Host refusal reason and permits a later drag retry', async () => {
   await actions.moveTo('ordinary', 'workspace-two')
   assert.equal(actions.getSnapshot().phase, 'done')
   assert.equal(refreshed, 1)
+})
+
+for (const stage of ['response headers', 'response body']) {
+  it(`times out a move waiting for ${stage} and accepts the next drag`, async t => {
+    const deadline = new AbortController()
+    t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+    const stalled = Promise.withResolvers()
+    let requests = 0
+    let refreshed = 0
+    const reply = () => Response.json({ ok: true, value: { sessionId: 'second', targetWorkspaceId: 'workspace-three' } })
+    const actions = client.createSessionMoveActions(async (_path, { signal }) => {
+      if (++requests > 1) return reply()
+      stalled.resolve()
+      assert(signal instanceof AbortSignal)
+      const waitForAbort = () => new Promise((_resolve, reject) => {
+        if (signal.aborted) reject(signal.reason)
+        else signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+      return stage === 'response headers' ? await waitForAbort() : { ok: true, status: 200, json: waitForAbort }
+    }, () => { refreshed++ })
+    const pending = actions.moveTo('first', 'workspace-two')
+    await stalled.promise
+    deadline.abort(new DOMException('Timed out', 'TimeoutError'))
+    await pending
+    assert.equal(actions.getSnapshot().error, 'move.unconfirmed')
+    assert.equal(requests, 1)
+    assert.equal(refreshed, 0)
+    t.mock.restoreAll()
+    await actions.moveTo('second', 'workspace-three')
+    assert.equal(requests, 2)
+    assert.equal(actions.getSnapshot().phase, 'done')
+    assert.equal(refreshed, 1)
+  })
+}
+
+it('releases a pending move on unload and ignores a late success receipt', async () => {
+  const reply = Promise.withResolvers()
+  let signal
+  let refreshed = 0
+  const actions = client.createSessionMoveActions((_path, options) => {
+    signal = options.signal
+    return reply.promise
+  }, () => { refreshed++ })
+  const pending = actions.moveTo('first', 'workspace-two')
+  actions.dispose()
+  assert.equal(signal.aborted, true)
+  reply.resolve(Response.json({ ok: true, value: { sessionId: 'first', targetWorkspaceId: 'workspace-two' } }))
+  await pending
+  assert.equal(actions.getSnapshot(), null)
+  assert.equal(refreshed, 0)
 })

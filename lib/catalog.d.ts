@@ -34,11 +34,12 @@ export interface SessionRow {
  *
  * @param ctx - Host context.
  * @param selfId - the asking Session's id, marked `self` and sorted first.
+ * @param signal - cancellation for the Host listing.
  * @returns all rows; callers apply display limits after filtering or resolving.
  * @throws when this Host provides neither listing seam, rather than reporting
  * an empty Host: "no Sessions" and "cannot see Sessions" must stay distinct.
  */
-export declare function listSessionRows(ctx: HostContext, selfId: string): Promise<SessionRow[]>;
+export declare function listSessionRows(ctx: HostContext, selfId: string, signal?: AbortSignal): Promise<SessionRow[]>;
 /** One resolved Session reference. */
 export type SessionRefResolution = {
     readonly ok: true;

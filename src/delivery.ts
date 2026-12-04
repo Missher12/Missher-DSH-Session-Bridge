@@ -41,6 +41,8 @@ export interface DeliveryResult {
 export interface DeliveryPolicy {
   /** Resume a cold receiving Session so it can take the message. */
   readonly wakeColdSessions: boolean
+  /** Cancellation before submitting a message to its owner. */
+  readonly signal?: AbortSignal
 }
 
 /** Bring one cold Session back to life through the Host's own resume path. */
@@ -104,12 +106,15 @@ export async function deliverToSession(
   policy: DeliveryPolicy,
   rows?: readonly SessionRow[],
 ): Promise<DeliveryResult> {
+  const { signal } = policy
+  signal?.throwIfAborted()
   const refused = (reason: string, sessionId = reference): DeliveryResult =>
     ({ sessionId, reference, delivered: false, mode, woke: false, running: false, reason })
 
   if (body.trim().length === 0) return refused('the message body is empty')
 
-  const catalog = rows ?? await listSessionRows(ctx, sender.id)
+  const catalog = rows ?? await listSessionRows(ctx, sender.id, signal)
+  signal?.throwIfAborted()
   const resolved = resolveSessionRef(catalog, reference)
   if (!resolved.ok) return refused(resolved.reason)
   const targetId = resolved.session.sessionId
@@ -131,16 +136,19 @@ export async function deliverToSession(
   let woke = false
   try {
     if (typeof commands?.prompt === 'function') {
+      signal?.throwIfAborted()
       await enqueueWithController(commands, targetId, mode, message)
       woke = !wasLive
     } else {
       const live = await ensureLive(ctx, targetId)
+      signal?.throwIfAborted()
       if (live.agent === undefined) return refused(live.reason ?? `session "${targetId}" could not be activated`, targetId)
       woke = live.woke
       if (mode === 'turn') live.agent.followup(message)
       else live.agent.steer(message)
     }
   } catch (error) {
+    signal?.throwIfAborted()
     return {
       sessionId: targetId,
       reference,

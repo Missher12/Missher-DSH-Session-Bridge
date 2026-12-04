@@ -57,9 +57,10 @@ export interface ScratchSession {
  *
  * @param ctx - Host context.
  * @param options - root, prefix, and whether to register a Workspace.
+ * @param signal - cancellation before submitting new work to the Host.
  * @returns the created directory and its Workspace registration, when any.
  */
-export declare function createScratchDirectory(ctx: HostContext, options: ScratchOptions): Promise<ScratchDirectory>;
+export declare function createScratchDirectory(ctx: HostContext, options: ScratchOptions, signal?: AbortSignal): Promise<ScratchDirectory>;
 /**
  * Create a new Session whose working directory is a fresh scratch directory.
  *
@@ -70,9 +71,10 @@ export declare function createScratchDirectory(ctx: HostContext, options: Scratc
  *
  * @param ctx - Host context.
  * @param options - root, prefix, workspace registration, and label.
+ * @param signal - cancellation before submitting new work to the Host.
  * @returns the new Session's identity and location.
  * @throws when no Host capability can create a Session.
  */
-export declare function createScratchSession(ctx: HostContext, options: ScratchOptions): Promise<ScratchSession>;
+export declare function createScratchSession(ctx: HostContext, options: ScratchOptions, signal?: AbortSignal): Promise<ScratchSession>;
 /** The default scratch root: `/tmp` where it exists, the platform temp directory otherwise. */
 export declare function defaultScratchRoot(): string;

@@ -7,7 +7,7 @@
 <p>找到会话、传递消息，并让临时工作区各归其位。</p>
 
 <p>
-  <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.1.0-4D6BFE?style=flat-square" alt="版本: 1.1.0"></a>
+  <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.1"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.1.0-4D6BFE?style=flat-square" alt="版本: 1.1.0"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%B8%AD%E6%96%87-4D6BFE?style=flat-square" alt="文档: 中文"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-6B7280?style=flat-square" alt="许可: MIT"></a>
 </p>
@@ -33,7 +33,7 @@
 
 ## 快速开始
 
-1. 下载 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0/missher-dsh-session-bridge-1.1.0.tgz)。
+1. 下载 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.1/missher-dsh-session-bridge-1.1.0.tgz)。
 2. 在 DSH **插件 → 添加插件** 中选择下载的文件，安装并启用；按宿主提示重新加载或正常重启。
 3. 在侧栏会话的三点菜单中复制 ID；在聊天中使用 `/sessions` 或 `/bridge`。
 

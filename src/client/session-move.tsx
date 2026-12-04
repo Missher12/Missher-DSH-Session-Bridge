@@ -5,6 +5,8 @@ import { SESSION_MOVE_PATH } from '../session-move-wire.js'
 import { en } from './locales.js'
 import type { SessionBridgeKey } from './locales.js'
 
+const MOVE_REPLY_TIMEOUT_MS = 20_000
+
 /** One Workspace as the client store exposes it for drag targeting. */
 export interface MoveWorkspace {
   readonly workspaceId: string
@@ -49,19 +51,28 @@ function moveErrorKey(code: string | undefined): SessionBridgeKey {
  */
 export function createSessionMoveActions(send: typeof fetch = fetch, onMoved?: () => void) {
   const { getSnapshot, subscribe, publish, dispose, isDisposed } = createActionState<MoveState | null>(null)
+  let activeRequest: AbortController | undefined
   return {
     getSnapshot,
     subscribe,
     dismiss() { if (getSnapshot()?.phase !== 'pending') publish(null) },
-    dispose,
+    dispose() {
+      dispose()
+      activeRequest?.abort()
+    },
     async moveTo(sessionId: string, targetWorkspaceId: string): Promise<void> {
       if (isDisposed() || getSnapshot()?.phase === 'pending' || sessionId.length === 0 || targetWorkspaceId.length === 0) return
+      const request = new AbortController()
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(MOVE_REPLY_TIMEOUT_MS)])
+      activeRequest = request
       publish({ sessionId, targetWorkspaceId, phase: 'pending' })
       try {
         const response = await send(SESSION_MOVE_PATH.slice(1), {
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sessionId, targetWorkspaceId, confirmed: true }),
+          signal,
         })
+        signal.throwIfAborted()
         if (response.status === 501) {
           publish({ sessionId, targetWorkspaceId, phase: 'error', error: 'move.unsupported' })
           return
@@ -71,15 +82,21 @@ export function createSessionMoveActions(send: typeof fetch = fetch, onMoved?: (
           value?: { sessionId?: string; targetWorkspaceId?: string }
           error?: { code?: string }
         }
+        signal.throwIfAborted()
         if (!response.ok || result.ok !== true || result.value?.sessionId !== sessionId
           || result.value.targetWorkspaceId !== targetWorkspaceId) {
           publish({ sessionId, targetWorkspaceId, phase: 'error', error: moveErrorKey(result.error?.code) })
           return
         }
         publish({ sessionId, targetWorkspaceId, phase: 'done' })
-        try { onMoved?.() } catch { /* a refresh failure must not undo a committed move */ }
+        if (!isDisposed()) {
+          try { onMoved?.() } catch { /* a refresh failure must not undo a committed move */ }
+        }
       } catch {
-        publish({ sessionId, targetWorkspaceId, phase: 'error', error: 'move.failed' })
+        // A move may already be committed even when the reply cannot be read.
+        publish({ sessionId, targetWorkspaceId, phase: 'error', error: 'move.unconfirmed' })
+      } finally {
+        if (activeRequest === request) activeRequest = undefined
       }
     },
   }
@@ -95,7 +112,7 @@ export function SessionMoveToast({ moveActions, t }: { moveActions: MoveActions,
   if (state === null) return null
   const key = `${state.phase}-${state.sessionId}-${state.targetWorkspaceId}`
   if (state.phase === 'pending') {
-    return <Toast key={key} text={tr('move.pending')} holdMs={6000} onDone={() => {}} />
+    return <Toast key={key} text={tr('move.pending')} holdMs={MOVE_REPLY_TIMEOUT_MS} onDone={() => {}} />
   }
   if (state.phase === 'done') {
     return <Toast key={key} text={tr('move.done')} tone="success" onDone={moveActions.dismiss} />

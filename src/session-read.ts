@@ -176,7 +176,7 @@ export async function executeSessionRead(
   maxTurns: number,
   signal: AbortSignal,
 ) {
-  const target = resolveSessionRef(await listSessionRows(ctx, callerId), reference)
+  const target = resolveSessionRef(await listSessionRows(ctx, callerId, signal), reference)
   if (!target.ok) throw new Error(target.reason)
 
   const { sessionId, title, cwd: listedCwd, running } = target.session

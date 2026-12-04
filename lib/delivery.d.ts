@@ -35,6 +35,8 @@ export interface DeliveryResult {
 export interface DeliveryPolicy {
     /** Resume a cold receiving Session so it can take the message. */
     readonly wakeColdSessions: boolean;
+    /** Cancellation before submitting a message to its owner. */
+    readonly signal?: AbortSignal;
 }
 /**
  * Deliver one text body from the sending Agent into another Session.
