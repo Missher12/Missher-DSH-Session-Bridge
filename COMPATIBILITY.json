@@ -1,7 +1,7 @@
 {
   "package": "@missher/dsh-session-bridge",
   "packageVersion": "1.1.0",
-  "candidateStatus": "1.1.0 revision 1. Prevents new effects after cancellation and bounds how long drag moves wait for confirmation.",
+  "candidateStatus": "1.1.0 revision 2. Keeps committed scratch workspace registrations on cancellation so other sessions can safely join.",
   "hardHostVersionGate": false,
   "change": "Separate configuration, delivery, scratch, lifecycle transactions, and client composition. Retain writer, lineage, journal and index safeguards. Accept the reviewed rc.5 Host implementation.",
   "scratchCleanup": {

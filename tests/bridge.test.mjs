@@ -17,6 +17,7 @@ import { mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
 import { apply, name } from '../lib/index.js'
 
@@ -589,21 +590,22 @@ describe('session bridge host half', () => {
   })
 
   for (const entry of ['session_scratch', '/scratch']) {
-    it(`${entry} stops after a canceled workspace registration and preserves its files`, async () => {
+    it(`${entry} stops after a canceled workspace registration and preserves the workspace and its files`, async () => {
       const scratchRoot = mkdtempSync(join(tmpdir(), 'bridge-canceled-scratch-'))
       created.push(scratchRoot)
       const { host, registeredTools, registeredCommands, agents, registered } = hostFixture({ scratchRoot })
       const cancellation = new AbortController()
       const create = host.workspaceRegistry.create
       const existing = await create(scratchRoot, 'Existing workspace')
+      let scratch
       let saved
       let sessionsCreated = 0
       host.workspaceRegistry.create = async (path, title) => {
-        const workspace = await create(path, title)
+        scratch = await create(path, title)
         saved = join(path, 'retained.txt')
         writeFileSync(saved, 'keep these bytes')
         cancellation.abort()
-        return workspace
+        return scratch
       }
       const createSession = host.sessionController.create
       host.sessionController.create = async request => { sessionsCreated++; return createSession(request) }
@@ -613,7 +615,8 @@ describe('session bridge host half', () => {
         : registeredCommands.get('scratch').handler({ agent, rawInput: 'fixture label', signal: cancellation.signal })
       await assert.rejects(work, { name: 'AbortError' })
       assert.equal(sessionsCreated, 0)
-      assert.deepEqual(registered, [existing])
+      assert.deepEqual(registered, [existing, scratch])
+      assert.deepEqual(scratch.sessionIds, [])
       assert.equal(readFileSync(saved, 'utf8'), 'keep these bytes')
     })
   }
@@ -634,6 +637,39 @@ describe('session bridge host half', () => {
       { name: 'AbortError' })
     assert.equal(registered.length, 1)
     assert.deepEqual(registered[0].sessionIds, [PEER])
+  })
+
+  it('preserves a session that joins while cancellation cleanup would be queued', async () => {
+    const scratchRoot = mkdtempSync(join(tmpdir(), 'bridge-canceled-concurrent-'))
+    created.push(scratchRoot)
+    const { host, registeredTools } = hostFixture({ scratchRoot })
+    const cancellation = new AbortController()
+    const { create, delete: unregister } = host.workspaceRegistry
+    const registered = Promise.withResolvers()
+    const releaseDelete = Promise.withResolvers()
+    host.workspaceRegistry.create = async (path, title) => {
+      const workspace = await create(path, title)
+      cancellation.abort()
+      registered.resolve(workspace)
+      return workspace
+    }
+    host.workspaceRegistry.delete = async (id) => {
+      await releaseDelete.promise
+      return unregister(id)
+    }
+
+    const work = assert.rejects(
+      callTool(registeredTools, 'session_scratch', { mode: 'directory' }, undefined, cancellation.signal),
+      { name: 'AbortError' },
+    )
+    const workspace = await registered.promise
+    // Let the canceled call reach the registry before admitting the other session.
+    await setImmediate()
+    workspace.sessionIds.push(PEER)
+    releaseDelete.resolve()
+    await work
+    assert.deepEqual(host.workspaceRegistry.get(workspace.id)?.sessionIds, [PEER])
+    assert.ok(existsSync(join(workspace.path, '.dsh-scratch.json')))
   })
 
   it('preserves the existing registration when scratch creation reuses it and is canceled', async () => {

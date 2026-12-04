@@ -16,13 +16,13 @@
 
 ## 安装与更新
 
-从 [1.1.0 修订 1](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.1) 下载 `missher-dsh-session-bridge-1.1.0.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。1.1.0 的 `yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
+从 [1.1.0 修订 2](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.2) 下载 `missher-dsh-session-bridge-1.1.0.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。1.1.0 的 `yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
 
 下载后可在包含两个文件的目录校验：macOS 用 `shasum -a 256 -c SHA256SUMS`，Linux 用 `sha256sum -c SHA256SUMS`。运行包已包含 `lib`，无需本地构建，也没有安装脚本。
 
 **Desktop：**打开“插件 → 添加插件”，选择本地 `.tgz` 或填写下面固定地址。确认版本及组件 `session-bridge` 已启用；按 Host 提示重新加载，必要时完全退出后重开。Desktop 的 `desktop` profile 由应用管理，使用应用内安装入口。
 
-固定安装地址见 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.1/missher-dsh-session-bridge-1.1.0.tgz)。
+固定安装地址见 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.2/missher-dsh-session-bridge-1.1.0.tgz)。
 
 **已有 DSH CLI 的 Web 用户：**在自己的 Web profile 安装；以下命令不修改 Desktop profile。
 
@@ -65,7 +65,7 @@ dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.1.0.
 
 目标接受精确 ID、忽略大小写的精确标题或唯一 ID 前缀；歧义会拒绝，不猜测。
 
-投递或新建临时会话在提交给宿主前可以取消。拖放移动超过 20 秒未收到结果时，提示核对会话所在的工作区，并恢复后续拖放操作。
+投递或新建临时会话在提交给宿主前可以取消。如果临时工作区已注册，取消会保留它和目录中的文件，尚未提交的新建会话会停止。可用 `/scratch-clean` 预览闲置工作区。拖放移动超过 20 秒未收到结果时，提示核对会话所在的工作区，并恢复后续拖放操作。
 
 | 人类命令 | 作用 |
 | --- | --- |

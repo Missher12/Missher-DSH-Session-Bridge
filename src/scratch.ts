@@ -19,8 +19,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import type { HostContext, WorkspaceLike, WorkspaceRegistryLike } from './dsh.ts'
-import { sessionControllerOf, warn, workspaceRegistryOf } from './dsh.ts'
+import type { HostContext, WorkspaceLike } from './dsh.ts'
+import { sessionControllerOf, workspaceRegistryOf } from './dsh.ts'
 
 /** Where and how one scratch directory is created. */
 export interface ScratchOptions {
@@ -109,7 +109,6 @@ async function withScratchDirectory<T>(
   const registry = options.registerWorkspace ? workspaceRegistryOf(ctx) : undefined
   if (registry === undefined) return finish({ path })
   const title = label === undefined ? `scratch · ${basename(path)}` : `${label} · ${basename(path)}`
-  const existing = signal === undefined ? undefined : new Set(registry.list().map(workspace => workspace.id))
   let workspace: WorkspaceLike | undefined
   signal?.throwIfAborted()
   try {
@@ -117,28 +116,14 @@ async function withScratchDirectory<T>(
   } catch {
     // Registration is a convenience; the scratch directory is still usable ungrouped.
   }
-  if (signal?.aborted && workspace !== undefined && existing?.has(workspace.id) === false) {
-    await releaseUnusedScratchWorkspace(ctx, registry, workspace, title)
-  }
+  // The Host can already publish this registration and attach other sessions to it.
+  // Its unregister operation cannot atomically check membership, so leave the
+  // registration in place and cancel any scratch session still to be created.
   signal?.throwIfAborted()
 
   return finish(workspace === undefined ? { path } : {
     path: workspace.path, workspaceId: workspace.id, workspaceTitle: workspace.title,
   })
-}
-
-/** Undo only this operation's unused registration. The Host keeps all files and logs. */
-async function releaseUnusedScratchWorkspace(
-  ctx: HostContext, registry: WorkspaceRegistryLike, workspace: WorkspaceLike, title: string,
-): Promise<void> {
-  try {
-    const current = registry.get(workspace.id)
-    if (current?.path === workspace.path && current.title === title && current.sessionIds.length === 0) {
-      await registry.delete(current.id)
-    }
-  } catch (error) {
-    warn(ctx, `session-bridge: could not unregister canceled scratch workspace "${workspace.id}": ${String(error)}`)
-  }
 }
 
 /**

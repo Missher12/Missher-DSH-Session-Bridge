@@ -27,13 +27,13 @@ The adapter only runs on reviewed implementations. The rc.3 legacy move API rema
 
 ## Install and update
 
-Download `missher-dsh-session-bridge-1.1.0.tgz` and `SHA256SUMS` from the [1.1.0 revision 1](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.1). Before upgrading from 1.0.12, note that its `/scratch-clean yes` also deletes the directories. In 1.1.0, `yes` unregisters the workspaces and keeps their files. Use `files` to preview and confirm file deletion separately.
+Download `missher-dsh-session-bridge-1.1.0.tgz` and `SHA256SUMS` from the [1.1.0 revision 2](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.2). Before upgrading from 1.0.12, note that its `/scratch-clean yes` also deletes the directories. In 1.1.0, `yes` unregisters the workspaces and keeps their files. Use `files` to preview and confirm file deletion separately.
 
 In the download directory, verify with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. The package includes compiled `lib` files and has no install scripts; users do not need a build environment.
 
 **Desktop:** open **Plugins → Add plugin** and select the local tarball or use the pinned URL below. Confirm the version and enabled `session-bridge` component. Reload as requested by the Host, or fully quit and reopen if required. Desktop owns its reserved `desktop` profile; use the application's plugin manager.
 
-Use the [pinned 1.1.0 download](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.1/missher-dsh-session-bridge-1.1.0.tgz).
+Use the [pinned 1.1.0 download](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.2/missher-dsh-session-bridge-1.1.0.tgz).
 
 **Web users with DSH CLI already installed:** install into your Web profile. This command does not modify Desktop's profile.
 
@@ -72,7 +72,7 @@ The `session_scratch` tool and `/scratch` command instead create a separate temp
 
 Targets accept an exact ID, case-insensitive exact title or unique ID prefix. Ambiguous references are rejected.
 
-Cancel message delivery or scratch session creation before submission to the Host. If a drag move receives no result within 20 seconds, the client asks you to check the session’s workspace and enables further moves.
+Cancel message delivery or scratch session creation before submission to the Host. Cancellation keeps any scratch workspace already registered, along with its files. Use `/scratch-clean` to preview unused scratch workspaces. If a drag move receives no result within 20 seconds, the client asks you to check the session’s workspace and enables further moves.
 
 | Human command | Behavior |
 | --- | --- |
