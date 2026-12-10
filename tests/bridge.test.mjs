@@ -48,7 +48,7 @@ function surface(id, cwd, turns) {
 }
 
 /** Build a Host context with the exact services the plugin looks up. */
-function fakeHost({ summaries, surfacesById, agents, scratchRoot }) {
+function fakeHost({ summaries, surfacesById, agents, scratchRoot, wait }) {
   /** Workspace registrations the fake registry holds, for the cleanup command to walk. */
   const registered = []
   const registeredTools = new Map()
@@ -81,6 +81,7 @@ function fakeHost({ summaries, surfacesById, agents, scratchRoot }) {
     },
     sessionController: {
       list: async () => ({ items: summaries }),
+      ...(wait === undefined ? {} : { wait }),
       create: async (request) => {
         const sessionId = request.sessionId ?? `session-created-${summaries.length + 1}`
         agents.set(sessionId, fakeAgent(sessionId, request.cwd ?? '/tmp/from-workspace'))
@@ -196,6 +197,82 @@ describe('session bridge host half', () => {
     const { registeredTools, registeredCommands } = hostFixture()
     assert.deepEqual([...registeredTools.keys()].sort(), ['session_list', 'session_read', 'session_scratch', 'session_send'])
     assert.deepEqual([...registeredCommands.keys()].sort(), ['bridge', 'scratch', 'scratch-clean', 'sessions'])
+  })
+
+  it('publishes only activity status for list, read, and admitted or refused sends', async () => {
+    const { registeredTools, agents, host } = hostFixture()
+    const caller = agents.get(SELF)
+    const check = async (op, args, status) => {
+      const name = `session_${op}`
+      const value = await callTool(registeredTools, name, args, caller)
+      assert.deepEqual(registeredTools.get(name).output.presentationMeta(args, value), {
+        sessionBridge: { v: 1, op, status },
+      })
+    }
+    await check('list', {}, 'listed')
+    await check('read', { session_id: PEER }, 'read')
+    for (const accepted of [true, false]) {
+      host.sessionController.commands = { prompt: async () => ({ accepted }) }
+      await check('send', { session_id: PEER, message: 'Private test message' }, accepted ? 'accepted' : 'not-accepted')
+    }
+  })
+
+  it('uses native wait outcomes without copying the reply or claiming the task completed', async () => {
+    const abort = new AbortController()
+    let outcome
+    const { registeredTools, agents, host } = hostFixture({
+      async wait(request, signal) {
+        assert.equal(this, host.sessionController)
+        assert.equal(request.sessionId, PEER)
+        assert.equal(request.timeoutMs, 1200)
+        assert.equal(request.afterSeq, Number.MAX_SAFE_INTEGER)
+        assert.equal(signal, abort.signal)
+        if (outcome instanceof Error) throw outcome
+        return { reason: outcome, state: { running: true }, output: { records: ['Private reply'] } }
+      },
+    })
+    const args = { session_id: 'Peer session', timeout_ms: 1200 }
+    const tool = registeredTools.get('session_wait')
+    assert.ok(tool)
+    for (const reason of ['idle', 'input-required', 'timeout']) {
+      outcome = reason
+      const result = await callTool(registeredTools, 'session_wait', args, agents.get(SELF), abort.signal)
+      assert.deepEqual(result, { session_id: PEER, reason })
+      assert.deepEqual(tool.output.presentationMeta(args, result), {
+        sessionBridge: { v: 1, op: 'wait', status: reason },
+      })
+    }
+    outcome = Object.assign(new Error('No state before deadline'), { isDSHRemoteError: true, code: 'session/wait-timeout' })
+    assert.deepEqual(await callTool(registeredTools, 'session_wait', args, agents.get(SELF), abort.signal),
+      { session_id: PEER, reason: 'timeout' })
+    outcome = Object.assign(new Error('Target vanished'), { isDSHRemoteError: true, code: 'session/not-found' })
+    await assert.rejects(callTool(registeredTools, 'session_wait', args, agents.get(SELF), abort.signal), outcome)
+  })
+
+  it('does not wait on self or invalid targets, and propagates caller cancellation', async () => {
+    const abort = new AbortController()
+    const cancelled = new Error('caller cancelled')
+    let waits = 0
+    const { registeredTools, agents } = hostFixture({
+      async wait(request, signal) {
+        waits++
+        assert.equal(request.timeoutMs, undefined)
+        assert.equal(signal, abort.signal)
+        abort.abort(cancelled)
+        return { reason: 'timeout' }
+      },
+    })
+    const caller = agents.get(SELF)
+    for (const [args, pattern] of [
+      [{ session_id: 'Primary work' }, /own session/],
+      [{ session_id: 'does-not-exist' }, /no session/i],
+      [{ session_id: PEER, timeout_ms: 0.5 }, /positive integer/],
+    ]) {
+      await assert.rejects(callTool(registeredTools, 'session_wait', args, caller), pattern)
+    }
+    assert.equal(waits, 0)
+    await assert.rejects(callTool(registeredTools, 'session_wait', { session_id: PEER }, caller, abort.signal), cancelled)
+    assert.equal(waits, 1)
   })
 
   it('tolerates a Host that mounts none of the optional services', () => {

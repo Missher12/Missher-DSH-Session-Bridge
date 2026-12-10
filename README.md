@@ -6,7 +6,7 @@
 
 为 DeepSeek Harness 显示与复制完整会话 ID，提供跨会话查询、读取和投递，以及临时工作区。
 
-- 包名 `@missher/dsh-session-bridge`。**1.1.0** 在官方 DSH 0.2.2-rc.5 上可直接使用安全删除与拖放移动。
+- 包名 `@missher/dsh-session-bridge`。**1.2.0** 在支持原生等待的 DSH 上可观察目标会话空闲、需要输入或超时。官方 DSH 0.2.2-rc.5 同时支持安全删除与拖放移动。
 - 会话 ID 收在左侧会话的三点菜单里，顶部标题栏不再显示额外 ID 控件。
 - 左侧三点菜单可复制完整 ID、工作目录或 `/bridge` 引用；任何会话都有二次确认的“删除会话…”，可把会话行直接拖到侧栏目标工作区。
 - 独立、可卸载的 Cordis Bundle；不需要另装兼容插件。不是 DeepSeek 官方产品。
@@ -16,18 +16,18 @@
 
 ## 安装与更新
 
-从 [1.1.0 修订 2](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.2) 下载 `missher-dsh-session-bridge-1.1.0.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。1.1.0 的 `yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
+从 [1.2.0 Release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.0) 下载 `missher-dsh-session-bridge-1.2.0.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。从 1.1.0 起，`yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
 
 下载后可在包含两个文件的目录校验：macOS 用 `shasum -a 256 -c SHA256SUMS`，Linux 用 `sha256sum -c SHA256SUMS`。运行包已包含 `lib`，无需本地构建，也没有安装脚本。
 
 **Desktop：**打开“插件 → 添加插件”，选择本地 `.tgz` 或填写下面固定地址。确认版本及组件 `session-bridge` 已启用；按 Host 提示重新加载，必要时完全退出后重开。Desktop 的 `desktop` profile 由应用管理，使用应用内安装入口。
 
-固定安装地址见 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.2/missher-dsh-session-bridge-1.1.0.tgz)。
+固定下载地址见 [1.2.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.0/missher-dsh-session-bridge-1.2.0.tgz)。
 
 **已有 DSH CLI 的 Web 用户：**在自己的 Web profile 安装；以下命令不修改 Desktop profile。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.1.0.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.2.0.tgz
 ```
 
 首次测试使用独立 `DSH_HOME` / `DSH_AGENTS_HOME`。同时启用旧 `dsh-session-bridge`、开发别名 `session-bridge-dev` 或当前包的多个实例会重复注册工具。原位升级保留配置和数据。请等当前会话完成再更新，DSH 重载会使正在执行步骤里的旧工具注册失效。
@@ -61,6 +61,7 @@ dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.1.0.
 | `session_list` | 列出会话 ID、标题、目录和运行状态；默认排除子代理会话。 |
 | `session_read` | 读取目标最近的用户/助手文本，不含思维链和工具结果；只读，不唤醒目标。 |
 | `session_send` | 向目标投递真实 user-role 消息；`steer` 在步骤边界送达、空闲时开始回合，`turn` 排队为独立回合。 |
+| `session_wait` | 宿主支持等待时可用。等目标空闲、需要输入或超时，只返回会话状态。用 `session_read` 核对回复。 |
 | `session_scratch` | `session` 模式在独立临时目录创建会话；`directory` 模式不创建会话，但默认仍注册工作区，可用 `registerScratchWorkspace: false` 关闭。 |
 
 目标接受精确 ID、忽略大小写的精确标题或唯一 ID 前缀；歧义会拒绝，不猜测。
@@ -185,7 +186,7 @@ pnpm run typecheck
 pnpm run build
 node --test --test-concurrency=1 "tests/*.test.mjs"
 pnpm pack --pack-destination ./dist
-node scripts/check-package-boundary.mjs ./dist/missher-dsh-session-bridge-1.0.8.tgz
+node scripts/check-package-boundary.mjs ./dist/missher-dsh-session-bridge-1.2.0.tgz
 ```
 
 SDK 链接只用于开发，不提交或进入 tarball。安装包包含预构建运行文件、对应源码、许可证及用户说明；开发脚本和历史本机回执留在 Git 仓库。Node 半边仅使用结构化 `ctx` 服务，不运行时导入任何 `@deepseek-ai/dsh-*`。客户端保留三个 Host 静态请求：`react`、`react/jsx-runtime`、`@deepseek-ai/dsh-client-ui-primitives`；没有新增运行时依赖。

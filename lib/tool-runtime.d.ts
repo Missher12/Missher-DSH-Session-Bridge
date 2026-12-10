@@ -9,12 +9,13 @@ export interface SchemaNode {
     readonly required?: readonly string[];
 }
 /** Build a registry-ready definition that renders its canonical value as compact JSON. */
-export declare function tool(definition: {
+export declare function tool<Value>(definition: {
     readonly name: string;
     readonly description: string;
     readonly parameters: SchemaNode;
     readonly output: SchemaNode;
-    readonly execute: (args: Record<string, unknown>, exec: ToolExecutionLike) => Promise<unknown>;
+    readonly presentationMeta?: (value: Value) => Readonly<Record<string, unknown>>;
+    readonly execute: (args: Record<string, unknown>, exec: ToolExecutionLike) => Promise<Value>;
 }): ToolDefinitionLike;
 /** Require one non-empty string argument. */
 export declare function requireString(args: Record<string, unknown>, key: string): string;

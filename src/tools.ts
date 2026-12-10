@@ -1,5 +1,5 @@
 /**
- * The four model-facing tools the bridge registers.
+ * The model-facing tools the bridge registers.
  *
  * Definitions are written as plain `ToolDefinition` records rather than built
  * through `defineTool`, so the plugin carries no dependency on
@@ -10,10 +10,10 @@
  * @module dsh-session-bridge/tools
  */
 
-import { listSessionRows } from './catalog.ts'
+import { listSessionRows, resolveSessionRef } from './catalog.ts'
 import { deliverToSession } from './delivery.ts'
 import type { DeliveryMode } from './delivery.ts'
-import type { HostContext } from './dsh.ts'
+import { sessionControllerOf, type HostContext, type SessionWaitReason } from './dsh.ts'
 import { createScratchDirectory, createScratchSession } from './scratch.ts'
 import type { ScratchOptions } from './scratch.ts'
 import { executeSessionRead } from './session-read.ts'
@@ -21,7 +21,67 @@ import { executeSessionRead } from './session-read.ts'
 import { callerOf, optionalBoolean, optionalCount, optionalEnum, optionalString, requireString, tool } from './tool-runtime.ts'
 import {
   LIST_OUTPUT, LIST_PARAMETERS, READ_OUTPUT, READ_PARAMETERS, SCRATCH_OUTPUT, SCRATCH_PARAMETERS, SEND_OUTPUT, SEND_PARAMETERS,
+  WAIT_OUTPUT, WAIT_PARAMETERS,
 } from './tool-schemas.ts'
+
+type SessionReceipt =
+  | { op: 'list'; status: 'listed' }
+  | { op: 'read'; status: 'read' }
+  | { op: 'send'; status: 'accepted' | 'not-accepted' }
+  | { op: 'wait'; status: SessionWaitReason }
+
+function activityReceipt(receipt: SessionReceipt) {
+  return { sessionBridge: { v: 1, ...receipt } }
+}
+
+function registerSessionWait(ctx: HostContext): void {
+  const controller = sessionControllerOf(ctx)
+  const wait = controller?.wait
+  if (typeof wait !== 'function') return
+
+  ctx.tools?.register(tool({
+    name: 'session_wait',
+    description:
+      'Wait for another session to become idle, require input, or reach a deadline. '
+      + 'This observes the session without waking or stopping it. Use session_read to check its reply. '
+      + 'Idle describes the session state, not completion of any particular delivered message.',
+    parameters: WAIT_PARAMETERS,
+    output: WAIT_OUTPUT,
+    async execute(args, exec) {
+      const caller = callerOf(exec, 'session_wait')
+      const reference = requireString(args, 'session_id')
+      const timeoutMs = args.timeout_ms
+      if (timeoutMs !== undefined && (typeof timeoutMs !== 'number' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) {
+        throw new Error('invalid arguments: "timeout_ms" must be a positive integer')
+      }
+      const target = resolveSessionRef(await listSessionRows(ctx, caller.id, exec.signal), reference)
+      if (!target.ok) throw new Error(target.reason)
+      const { sessionId } = target.session
+      if (sessionId === caller.id) throw new Error('session_wait cannot wait on its own session')
+      exec.signal.throwIfAborted()
+
+      let reason: SessionWaitReason
+      try {
+        const observed = await wait.call(controller, {
+          sessionId,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+          // Only the stop reason is returned. Leave transcript reads to session_read.
+          afterSeq: Number.MAX_SAFE_INTEGER,
+        }, exec.signal)
+        reason = observed.reason
+      } catch (error) {
+        exec.signal.throwIfAborted()
+        if (typeof error !== 'object' || error === null
+          || !('isDSHRemoteError' in error) || error.isDSHRemoteError !== true
+          || !('code' in error) || error.code !== 'session/wait-timeout') throw error
+        reason = 'timeout'
+      }
+      exec.signal.throwIfAborted()
+      return { session_id: sessionId, reason }
+    },
+    presentationMeta: value => activityReceipt({ op: 'wait', status: value.reason }),
+  }))
+}
 
 /** Resolved bridge policy the tools read. */
 export interface ToolPolicy {
@@ -48,6 +108,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
       + 'or to see what other work is running. This session\'s own id is reported as "self".',
     parameters: LIST_PARAMETERS,
     output: LIST_OUTPUT,
+    presentationMeta: () => activityReceipt({ op: 'list', status: 'listed' }),
     async execute(args, exec) {
       const caller = callerOf(exec, 'session_list')
       const includeSubagents = optionalBoolean(args, 'include_subagents', false)
@@ -82,6 +143,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
       + 'session is not resumed, interrupted, or notified.',
     parameters: READ_PARAMETERS,
     output: READ_OUTPUT,
+    presentationMeta: () => activityReceipt({ op: 'read', status: 'read' }),
     async execute(args, exec) {
       const caller = callerOf(exec, 'session_read')
       const reference = requireString(args, 'session_id')
@@ -96,7 +158,7 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
       'Send a message to another DeepSeek Harness session by its session id. The message lands in that '
       + 'session\'s conversation as a real user-role message attributed to this session, so it can answer '
       + 'and answer back. A cold session is resumed to receive it. Use mode "turn" to queue a distinct next '
-      + 'turn instead of interleaving at the receiver\'s next step.',
+      + 'turn instead of interleaving at the receiver\'s next step. When available, session_wait observes the receiver\'s state.',
     parameters: SEND_PARAMETERS,
     output: SEND_OUTPUT,
     async execute(args, exec) {
@@ -121,7 +183,10 @@ export function registerBridgeTools(ctx: HostContext, policy: ToolPolicy): void 
         ...(result.reason === undefined ? {} : { reason: result.reason }),
       }
     },
+    presentationMeta: value => activityReceipt({ op: 'send', status: value.delivered ? 'accepted' : 'not-accepted' }),
   }))
+
+  ctx.inject(['tools', 'sessionController'], registerSessionWait)
 
   ctx.tools?.register(tool({
     name: 'session_scratch',

@@ -11,13 +11,15 @@ export interface SchemaNode {
 }
 
 /** Build a registry-ready definition that renders its canonical value as compact JSON. */
-export function tool(definition: {
+export function tool<Value>(definition: {
   readonly name: string
   readonly description: string
   readonly parameters: SchemaNode
   readonly output: SchemaNode
-  readonly execute: (args: Record<string, unknown>, exec: ToolExecutionLike) => Promise<unknown>
+  readonly presentationMeta?: (value: Value) => Readonly<Record<string, unknown>>
+  readonly execute: (args: Record<string, unknown>, exec: ToolExecutionLike) => Promise<Value>
 }): ToolDefinitionLike {
+  const { presentationMeta } = definition
   return {
     name: definition.name,
     description: definition.description,
@@ -25,6 +27,9 @@ export function tool(definition: {
     output: {
       schema: definition.output,
       render: (_args, value) => [{ type: 'text', text: renderValue(value) }],
+      ...(presentationMeta && {
+        presentationMeta: (_args: unknown, value: unknown) => presentationMeta(value as Value),
+      }),
     },
     execute: (args, exec) => definition.execute(asRecord(args), exec),
   }

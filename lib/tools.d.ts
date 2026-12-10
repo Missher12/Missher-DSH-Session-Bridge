@@ -1,5 +1,5 @@
 /**
- * The four model-facing tools the bridge registers.
+ * The model-facing tools the bridge registers.
  *
  * Definitions are written as plain `ToolDefinition` records rather than built
  * through `defineTool`, so the plugin carries no dependency on
@@ -9,7 +9,7 @@
  *
  * @module dsh-session-bridge/tools
  */
-import type { HostContext } from './dsh.ts';
+import { type HostContext } from './dsh.ts';
 /** Resolved bridge policy the tools read. */
 export interface ToolPolicy {
     readonly scratchRoot: string;

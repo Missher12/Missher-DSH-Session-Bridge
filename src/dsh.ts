@@ -88,7 +88,9 @@ export interface SessionQueryLike {
   inspectSession?<T>(sessionId: string, read: (session: InspectableSessionLike) => T, signal?: AbortSignal): Promise<T>
 }
 
-/** The `ctx.sessionController` slice: the Host's own Session creation path. */
+export type SessionWaitReason = 'idle' | 'input-required' | 'timeout'
+
+/** The `ctx.sessionController` slice: Host Session lifecycle and observation. */
 export interface SessionControllerLike {
   /** Current targeted projections; unlike list metadata, these observe the stored log. */
   projections?(request: { readonly sessionId: string }, signal: AbortSignal): Promise<{ readonly values?: Readonly<Record<string, unknown>> } | null>
@@ -108,6 +110,11 @@ export interface SessionControllerLike {
   /** Host-owned move to a registered Workspace, present only in patched/newer Hosts. */
   moveSession?(sessionId: string, targetWorkspaceId: string): Promise<void>
   list(request: unknown, signal?: AbortSignal): Promise<{ readonly items: readonly SessionSummaryLike[] }>
+  wait?(request: {
+    readonly sessionId: string
+    readonly timeoutMs?: number
+    readonly afterSeq?: number
+  }, signal: AbortSignal): Promise<{ readonly reason: SessionWaitReason }>
   create(request: {
     readonly sessionId?: string
     readonly cwd?: string
@@ -175,6 +182,7 @@ export interface ToolDefinitionLike {
   readonly output: {
     readonly schema: unknown
     readonly render: (args: unknown, value: unknown) => ReadonlyArray<{ readonly type: 'text'; readonly text: string }>
+    readonly presentationMeta?: (args: unknown, value: unknown) => Readonly<Record<string, unknown>>
   }
   readonly execute: (args: unknown, exec: ToolExecutionLike) => Promise<unknown>
 }

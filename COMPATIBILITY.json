@@ -1,9 +1,14 @@
 {
   "package": "@missher/dsh-session-bridge",
-  "packageVersion": "1.1.0",
-  "candidateStatus": "1.1.0 revision 2. Keeps committed scratch workspace registrations on cancellation so other sessions can safely join.",
+  "packageVersion": "1.2.0",
+  "candidateStatus": "1.2.0 adds a model-facing tool for the Host's native session wait and activity metadata for cross-session tools.",
   "hardHostVersionGate": false,
   "change": "Separate configuration, delivery, scratch, lifecycle transactions, and client composition. Retain writer, lineage, journal and index safeguards. Accept the reviewed rc.5 Host implementation.",
+  "sessionWait": {
+    "host": "DSH 0.2.2-rc.5, isolated Web profile on Intel macOS with Output Renderer and a deterministic test adapter.",
+    "scope": "Two live Sessions exercised message delivery, transcript reads, idle, input required and timeout through the native wait interface. Wait registration is conditional on the Host method.",
+    "toolResult": "Returns the target identity and wait reason. Activity metadata contains only the operation and status."
+  },
   "scratchCleanup": {
     "host": "Official npm DSH 0.2.2-rc.5, isolated Web profile on Intel macOS.",
     "scope": "In-place upgrade from 1.0.12, command dispatch, retained files, stale confirmation, symlinks, activity changes and cancellation using synthetic directories."

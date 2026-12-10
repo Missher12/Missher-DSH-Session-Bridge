@@ -101,6 +101,27 @@ export const SEND_OUTPUT: SchemaNode = {
   },
 }
 
+export const WAIT_PARAMETERS: SchemaNode = {
+  type: 'object',
+  properties: {
+    session_id: {
+      type: 'string',
+      description: 'The other session to observe: its exact id, exact title, or a unique id prefix.',
+    },
+    timeout_ms: { type: 'integer', description: 'Positive wait deadline in milliseconds. Defaults to the Host deadline.' },
+  },
+  required: ['session_id'],
+}
+
+export const WAIT_OUTPUT: SchemaNode = {
+  type: 'object',
+  properties: {
+    session_id: { type: 'string' },
+    reason: { type: 'string', enum: ['idle', 'input-required', 'timeout'] },
+  },
+  required: ['session_id', 'reason'],
+}
+
 export const SCRATCH_PARAMETERS: SchemaNode = {
   type: 'object',
   properties: {
