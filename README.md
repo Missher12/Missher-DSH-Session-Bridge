@@ -1,5 +1,16 @@
 # Session Bridge · 会话桥接
 
+**已支持最新版 DSH（0.3.0-rc.2）**。截至 2026 年 12 月 15 日，[该宿主版本](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) 为预发布版。会话桥接 1.2.1 已在 macOS（Intel）的隔离 Web 环境中实测热更新、会话读取和跨会话投递。该宿主暂不支持永久删除会话和跨工作区移动。
+
+> **临时工作区清理提醒**
+>
+> 若预览或清理期间有新会话加入，请停止确认，重新运行 `/scratch-clean` 预览并核对清单。连续执行 `/scratch-clean yes` 可能把该工作区从侧栏移除，磁盘上的目录和文件仍会保留。使用确认码执行的文件删除操作则不可撤销。
+
+这是下文所述重复确认保护的已知例外。
+
+---
+
+
 ![Session Bridge · 会话桥接（品牌插画）](docs/images/cover-v2.png)
 
 中文 | [English](README.en.md) · [桌面端与安装包](https://github.com/Missher12/Missher-DeepseekHarness-Desktop) · [全部插件](https://github.com/Missher12/Missher-DeepseekHarness-Desktop/blob/main/plugins/README.zh.md)
