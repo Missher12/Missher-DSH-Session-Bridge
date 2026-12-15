@@ -104,12 +104,11 @@ function fakeHost({ summaries, surfacesById, agents, scratchRoot, wait }) {
       },
       get: id => registered.find(workspace => workspace.id === id),
       list: () => [...registered],
-      delete: async (id) => {
-        const at = registered.findIndex(workspace => workspace.id === id)
-        if (at < 0) return false
-        registered.splice(at, 1)
-        return true
-      },
+      enqueueOperation: job => job(),
+      delete: id => host.workspaceRegistry.enqueueOperation(() => host.workspaceRegistry.deleteKnown(id)),
+      deleteKnown(id) { return this.requireTable().delete(id) },
+      setState: async () => {},
+      requireTable: () => table,
       resolveByPath: async () => undefined,
     },
     logger: { info() {}, warn() {} },
@@ -123,6 +122,19 @@ function fakeHost({ summaries, surfacesById, agents, scratchRoot, wait }) {
       list.push(listener)
       events.set(event, list)
       return () => {}
+    },
+  }
+  // The registry queue and the durable membership queue admit work independently.
+  const table = {
+    host: { enqueue: job => job() },
+    get: id => host.workspaceRegistry.get(id),
+    delete(id) {
+      return this.host.enqueue(async () => {
+        const at = registered.findIndex(workspace => workspace.id === id)
+        if (at < 0) return false
+        registered.splice(at, 1)
+        return true
+      })
     },
   }
   return { host, registeredTools, registeredCommands, sections, scratchRoot, registered }
@@ -341,6 +353,47 @@ describe('session bridge host half', () => {
     assert.deepEqual(value.turns.map(turn => turn.role), ['user', 'assistant'])
     assert.match(value.turns[0].text, /parser/)
   })
+
+  for (const surface of ['inspectSession', 'readSurface']) {
+    it('session_read excludes host context before counting or truncating on ' + surface, async () => {
+      const { host, agents, registeredTools } = hostFixture()
+      const user = (source, text = 'internal') => ({ role: 'user', source, content: [{ type: 'text', text }] })
+      const messages = [
+        user({ kind: 'runtime-context' }), user({ kind: 'skill-catalog' }),
+        user({ kind: 'user' }, '<system-reminder>quoted</system-reminder>'),
+        user({ kind: 'plugin', plugin: '@deepseek-ai/dsh-system-prompt' }),
+        user({ kind: 'session-bridge' }, 'relay'), user({ kind: 'time-context' }),
+        user({ kind: 'another-provider', form: 'snapshot' }),
+        user({ kind: 'session-reference', form: 'recall' }),
+        user({ kind: 'agent-message', form: 'relay' }, 'native relay'),
+        { role: 'assistant', content: [{ type: 'text', text: 'reply' }] },
+        user({ kind: 'agent-instructions' }), user({ kind: 'new-context', form: 'notice' }),
+        user({ kind: 'working-directory' }), user({ kind: 'session-auto-resume' }),
+        user({ kind: 'goal', round: 2 }), user({ kind: 'schedule' }),
+        user({ kind: 'cordis-host-runner' }), user({ kind: 'plugin', plugin: 'tools-ptc' }),
+        user({ kind: 'plugin', plugin: '@deepseek-ai/dsh-working-directory' }),
+        user({ kind: 'hooks-codex' }), user({ kind: 'hooks-claude-code' }),
+        user({ kind: 'tool-jobs' }), user({ kind: 'tool-goal' }), user({ kind: 'subagent-settled' }),
+        user({ kind: 'tool-registry' }), user({ kind: 'another-provider', form: 'instructions' }),
+        user({ kind: 'another-provider', form: 'catalog' }),
+      ]
+      if (surface === 'inspectSession') {
+        host.sessionQuery.inspectSession = async (id, fn) => fn({ header: { id }, deriveMessages: () => messages })
+      } else {
+        host.sessionQuery.readSurface = async id => ({ session: { id }, events: messages.map(message =>
+          message.role === 'assistant' ? { type: 'assistant/message', data: { message } } : { type: 'user/message', data: message }) })
+      }
+      const read = max_turns => callTool(registeredTools, 'session_read', { session_id: COLD, max_turns }, agents.get(SELF))
+      const all = await read(4)
+      assert.equal(all.total_turns, 4)
+      assert.equal(all.truncated, false)
+      assert.deepEqual(all.turns.map(t => t.text), ['<system-reminder>quoted</system-reminder>', 'relay', 'native relay', 'reply'])
+      const tail = await read(2)
+      assert.equal(tail.total_turns, 4)
+      assert.equal(tail.truncated, true)
+      assert.deepEqual(tail.turns.map(t => t.text), ['native relay', 'reply'])
+    })
+  }
 
   it('session_read uses the current directory after a workspace move', async () => {
     const { host, registeredTools, agents } = hostFixture()
@@ -927,7 +980,186 @@ describe('session bridge host half', () => {
     assert.equal(fixture.registered.length, 0)
   })
 
+  it('binds a preview to the calling session even after its agent is recreated', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-resume-')))
+    created.push(root)
+    const { host, registeredCommands } = hostFixture({ scratchRoot: root })
+    const ws = await host.workspaceRegistry.create(join(root, 'dsh-joined'))
+    const run = (id, rawInput) => registeredCommands.get('scratch-clean').handler({
+      agent: fakeAgent(id, root), rawInput, signal: new AbortController().signal,
+    })
+    assert.ok((await run(SELF, '')).text.includes(ws.path))
+    ws.sessionIds.push('session-blank')
+    assert.ok((await run(PEER, '')).text.includes(ws.path))
+    await run(SELF, 'yes')
+    assert.equal(host.workspaceRegistry.get(ws.id), ws)
+    await run(PEER, 'yes')
+    assert.equal(host.workspaceRegistry.get(ws.id), undefined)
+  })
+
+  it('keeps adopted workspaces on confirmation while a new preview is pending', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-pending-')))
+    created.push(root)
+    const { host, agents, registeredCommands } = hostFixture({ scratchRoot: root })
+    const ws = await host.workspaceRegistry.create(join(root, 'dsh-pending'))
+    const run = rawInput => registeredCommands.get('scratch-clean').handler({
+      agent: agents.get(SELF), rawInput, signal: new AbortController().signal,
+    })
+    const entered = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const list = host.sessionController.list
+    host.sessionController.list = async (...args) => {
+      host.sessionController.list = list
+      entered.resolve()
+      await resume.promise
+      return list(...args)
+    }
+    const first = run('')
+    await entered.promise
+    ws.sessionIds.push('session-blank')
+    try {
+      await run('yes')
+      assert.equal(host.workspaceRegistry.get(ws.id), ws)
+      assert.ok((await run('')).text.includes(ws.path))
+    } finally {
+      resume.resolve()
+      await first
+    }
+    // The older request finishes last. Its empty plan must not supersede the newer review.
+    await run('yes')
+    assert.equal(host.workspaceRegistry.get(ws.id), undefined)
+  })
+
+  it('keeps a newly joined session on retry of a direct yes, without blocking normal direct cleanup', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-direct-')))
+    created.push(root)
+    const { host, agents, registeredCommands } = hostFixture({ scratchRoot: root })
+    const registry = host.workspaceRegistry
+    const run = rawInput => registeredCommands.get('scratch-clean').handler({
+      agent: agents.get(SELF), rawInput, signal: new AbortController().signal,
+    })
+    const first = await registry.create(join(root, 'dsh-first'))
+    await run('yes')
+    assert.equal(registry.get(first.id), undefined)
+    const ws = await registry.create(join(root, 'dsh-new'))
+    const list = host.sessionController.list
+    host.sessionController.list = async (...args) => {
+      host.sessionController.list = list
+      ws.sessionIds.push('session-blank')
+      return list(...args)
+    }
+    await run('yes')
+    await run('yes')
+    assert.equal(registry.get(ws.id), ws)
+    assert.ok((await run('')).text.includes(ws.path))
+    await run('yes')
+    assert.equal(registry.get(ws.id), undefined)
+  })
+
+  it('does not let repeated confirmations clear a workspace skipped after adoption', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-confirm-')))
+    created.push(root)
+    const { host, agents, registeredCommands } = hostFixture({ scratchRoot: root })
+    const ws = await host.workspaceRegistry.create(join(root, 'dsh-retry'))
+    const run = rawInput => registeredCommands.get('scratch-clean').handler({
+      agent: agents.get(SELF), rawInput, signal: new AbortController().signal,
+    })
+    assert.ok((await run('')).text.includes(ws.path))
+    ws.sessionIds.push('session-blank')
+    await Promise.all([run('yes'), run('yes')])
+    await run('yes')
+    assert.equal(host.workspaceRegistry.get(ws.id), ws)
+    assert.ok((await run('')).text.includes(ws.path))
+    await run('yes')
+    assert.equal(host.workspaceRegistry.get(ws.id), undefined)
+  })
+
   for (const mode of ['yes', 'files']) {
+    it('excludes a workspace adopted while the ' + mode + ' preview is being prepared', async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-preview-list-')))
+      created.push(root)
+      const { host, agents, registeredCommands } = hostFixture({ scratchRoot: root })
+      const make = async name => {
+        const path = join(root, 'dsh-' + name)
+        mkdirSync(path)
+        writeFileSync(join(path, 'keep'), 'work')
+        return host.workspaceRegistry.create(path)
+      }
+      const ws = await make('adopted')
+      const other = await make('empty')
+      const run = rawInput => registeredCommands.get('scratch-clean').handler({
+        agent: agents.get(SELF), rawInput, signal: new AbortController().signal,
+      })
+      const list = host.sessionController.list
+      host.sessionController.list = async (...args) => {
+        host.sessionController.list = list
+        ws.sessionIds.push('session-blank')
+        return list(...args)
+      }
+      const preview = await run(mode === 'yes' ? '' : 'files')
+      assert.ok(preview.text.includes(other.path))
+      const command = mode === 'yes' ? 'yes' : 'files ' + preview.text.match(/files ([0-9a-f]{16})/)[1]
+      await run(command)
+      assert.equal(host.workspaceRegistry.get(ws.id), ws)
+      assert.equal(readFileSync(join(ws.path, 'keep'), 'utf8'), 'work')
+      assert.ok(!preview.text.includes(ws.path))
+      if (mode === 'yes') assert.equal(host.workspaceRegistry.get(other.id), undefined)
+    })
+
+    it('keeps a workspace adopted by a blank session between preview and ' + mode, async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-preview-')))
+      created.push(root)
+      const { host, agents, registeredCommands } = hostFixture({ scratchRoot: root })
+      const path = join(root, 'dsh-preview')
+      mkdirSync(path)
+      const ws = await host.workspaceRegistry.create(path, 'preview')
+      const run = rawInput => registeredCommands.get('scratch-clean').handler({
+        agent: agents.get(SELF), rawInput, signal: new AbortController().signal,
+      })
+      // A session may already be using this directory without being a member.
+      const { items } = await host.sessionController.list({})
+      items.find(item => item.sessionId === 'session-blank').cwd = path
+      const preview = await run(mode === 'yes' ? '' : 'files')
+      assert.ok(preview.text.includes(path))
+      ws.sessionIds.push('session-blank')
+      await run(mode === 'yes' ? 'yes' : 'files ' + preview.text.match(/files ([0-9a-f]{16})/)[1])
+      assert.equal(host.workspaceRegistry.get(ws.id), ws)
+      assert.deepEqual(ws.sessionIds, ['session-blank'])
+      assert.ok(existsSync(path))
+    })
+
+    for (const stage of ['listing', 'registry', 'storage', 'unsupported']) {
+      it('keeps the original workspace and files on ' + mode + ' when membership is uncertain at ' + stage, async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-race-')))
+        created.push(root)
+        const { host, registeredCommands } = hostFixture({ scratchRoot: root })
+        const registry = host.workspaceRegistry
+        const path = join(root, 'dsh-empty')
+        mkdirSync(path)
+        writeFileSync(join(path, 'keep'), 'work')
+        const ws = await registry.create(path, 'original')
+        const run = rawInput => registeredCommands.get('scratch-clean').handler({ rawInput, signal: new AbortController().signal })
+        const input = mode === 'yes' ? mode : 'files ' + (await run('files')).text.match(/files ([0-9a-f]{16})/)[1]
+        const joinOnce = () => { if (!ws.sessionIds.length) ws.sessionIds.push('session-blank') }
+        if (stage === 'listing') {
+          const list = host.sessionController.list
+          host.sessionController.list = async () => { joinOnce(); return list({}) }
+        } else if (stage === 'registry') {
+          registry.enqueueOperation = async job => { joinOnce(); return job() }
+        } else if (stage === 'storage') {
+          registry.requireTable().host.enqueue = async job => { joinOnce(); return job() }
+        } else {
+          registry.requireTable = undefined
+          registry.delete = async () => { throw Error('unsafe unconditional delete was attempted') }
+        }
+        const result = await run(input)
+        assert.equal(registry.get(ws.id), ws)
+        if (stage !== 'unsupported') assert.deepEqual(ws.sessionIds, ['session-blank'])
+        else assert.doesNotMatch(result.text, /unsafe unconditional delete/)
+        assert.equal(readFileSync(join(path, 'keep'), 'utf8'), 'work')
+      })
+    }
+
     it('rechecks activity before each ' + mode + ' cleanup and handles cancellation', async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'bridge-clean-activity-')))
       created.push(root)
@@ -948,9 +1180,9 @@ describe('session bridge host half', () => {
       const busy = await make('busy', ['session-blank'])
       const { items } = await fixture.host.sessionController.list({})
       const blank = items.find(row => row.sessionId === 'session-blank')
-      const originalDelete = registry.delete
-      registry.delete = async id => {
-        const result = await originalDelete(id)
+      const originalDelete = registry.deleteKnown
+      registry.deleteKnown = async id => {
+        const result = await originalDelete.call(registry, id)
         blank.running = true
         return result
       }
@@ -963,8 +1195,8 @@ describe('session bridge host half', () => {
 
       blank.running = false
       const next = await make('next', [])
-      registry.delete = async id => {
-        const result = await originalDelete(id)
+      registry.deleteKnown = async id => {
+        const result = await originalDelete.call(registry, id)
         signal.abort()
         return result
       }
@@ -990,15 +1222,15 @@ describe('session bridge host half', () => {
     const ws = await registry.create(path, 'reviewed')
     const run = rawInput => fixture.registeredCommands.get('scratch-clean').handler({ rawInput, signal: new AbortController().signal })
     const code = (await run('files')).text.match(/files ([0-9a-f]{16})/)[1]
-    const originalDelete = registry.delete
-    registry.delete = async () => false
+    const originalDelete = registry.deleteKnown
+    registry.deleteKnown = async () => false
     assert.equal((await run('files ' + code)).kind, 'error')
     assert.equal(readFileSync(join(path, 'keep'), 'utf8'), 'original')
-    registry.delete = async id => {
+    registry.deleteKnown = async id => {
       assert.equal(id, ws.id)
       renameSync(path, join(root, 'saved'))
       symlinkSync(join(root, 'saved'), path)
-      return originalDelete(id)
+      return originalDelete.call(registry, id)
     }
     assert.equal((await run('files ' + code)).kind, 'error')
     assert.equal(readFileSync(join(path, 'keep'), 'utf8'), 'original')

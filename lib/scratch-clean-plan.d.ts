@@ -4,6 +4,7 @@ export interface CleanupTarget {
     readonly id: string;
     readonly path: string;
     readonly title: string;
+    readonly members: string[];
     readonly sessions: string[];
     readonly directory?: string;
 }

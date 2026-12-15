@@ -58,6 +58,26 @@ function isTextBlock(block: unknown): block is { readonly text: string } {
   return content.type === 'text' && typeof content.text === 'string'
 }
 
+// Older surfaces can omit form or use the original plugin identity. Filter
+// metadata, never the text: people can quote a reminder verbatim.
+const hostPrompts = new Set([
+  'runtime-context', 'system-prompt', 'working-directory', 'time-context', 'tmux-context',
+  'agent-instructions', 'skill-catalog', 'skill-invocation', 'session-reference', 'plugin-reference',
+  'model-selection', 'user-approval', 'plan-mode', 'ptc-mode', 'tools-code-mode', 'tools-ptc',
+  'session-auto-resume', 'cordis-host-runner', 'goal', 'schedule', 'tool-jobs', 'tool-goal', 'tool-registry',
+  'hooks-codex', 'hooks-claude-code', 'subagent-settled', 'action-cards', 'dsh-session-title-llm',
+  'repeat-tool-reminder', 'todo-reminder', 'latest-reminder',
+])
+
+function isHostPrompt({ role, source }: SessionMessageLike): boolean {
+  if ((role !== 'user' && role !== 'context') || !source || source.form === 'relay') return false
+  const producer = source.kind === 'plugin' ? source.plugin : source.kind
+  const kind = typeof producer === 'string' ? producer.replace(/^@deepseek-ai\/dsh-/u, '') : ''
+  if (kind === 'user' || kind === 'retry' || kind === 'session-bridge' || kind === 'compact-checkpoint') return false
+  return hostPrompts.has(kind)
+    || source.form === 'snapshot' || source.form === 'catalog' || source.form === 'instructions' || source.form === 'notice' || source.form === 'recall'
+}
+
 function hasVisibleText(message: SessionMessageLike): message is TextMessage {
   const { role, content } = message
   return (role === 'user' || role === 'assistant' || role === 'context')
@@ -82,7 +102,7 @@ class RecentTurns {
   }
 
   include(message: SessionMessageLike | undefined): void {
-    if (message === undefined || !hasVisibleText(message)) return
+    if (message === undefined || isHostPrompt(message) || !hasVisibleText(message)) return
     if (this.capacity > 0) this.tail[this.total % this.capacity] = message
     this.total++
   }

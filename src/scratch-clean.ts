@@ -3,8 +3,13 @@ import { mkdir, mkdtemp, realpath, rename, rm, rmdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { workspaceRegistryOf } from './dsh.ts'
 import type { CommandInvocationLike, CommandResultLike, HostContext } from './dsh.ts'
+import { captureMembership } from './scratch-unregister.ts'
 import { identity, inspectScratch, scope } from './scratch-clean-plan.ts'
 import type { CleanupTarget } from './scratch-clean-plan.ts'
+
+// A session may resume with a new Agent object. Keep its latest reviewed
+// scope across retries, without sharing confirmations between plugin instances.
+const sidebarPreviews = new WeakMap<HostContext, Map<string | undefined, ReadonlySet<string>>>()
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -52,6 +57,19 @@ export async function cleanScratch(ctx: HostContext, configuredRoot: string, inv
 
   try {
     signal.throwIfAborted()
+    const caller = invocation.agent?.id
+    let previews = sidebarPreviews.get(ctx)
+    if (!previews) {
+      previews = new Map()
+      sidebarPreviews.set(ctx, previews)
+    }
+    // A direct yes still works without a preview. While a preview is in
+    // flight, an empty selection blocks yes until this caller sees the plan.
+    const reviewed = input === 'yes' ? previews.get(caller) : undefined
+    const pending = !files && !reviewed ? new Set<string>() : undefined
+    if (pending) previews.set(caller, pending)
+    let changed = false
+    const { unchanged, unregister } = captureMembership(registry)
     const root = await realpath(resolve(configuredRoot))
     const { snapshot, inspect } = inspectScratch(ctx, registry, root, files, invocation)
 
@@ -60,10 +78,25 @@ export async function cleanScratch(ctx: HostContext, configuredRoot: string, inv
     for (const workspace of initial.owners) {
       signal.throwIfAborted()
       const target = await inspect(workspace, initial)
-      if (target) plan.push(target)
+      if (!target) continue
+      // A new blank member can already look idle by the time list() returns.
+      if (unchanged(workspace)) plan.push(target)
+      else changed = true
     }
     signal.throwIfAborted()
-    if (!plan.length) return { kind: 'success', text: files ? 'No unused scratch directories with confirmed paths to delete.' : 'No unused scratch projects to remove.' }
+    // A slower, older request must not replace a more recent preview.
+    if (pending && input !== 'yes' && previews.get(caller) === pending) {
+      previews.set(caller, new Set(plan.map(scope)))
+    }
+    // A direct yes temporarily blocks concurrent retries. Only release that
+    // guard after a clean pass. A race requires a fresh, explicit review.
+    const finishDirect = () => {
+      if (pending && input === 'yes' && !changed && previews.get(caller) === pending) previews.delete(caller)
+    }
+    if (!plan.length) {
+      finishDirect()
+      return { kind: 'success', text: files ? 'No unused scratch directories with confirmed paths to delete.' : 'No unused scratch projects to remove.' }
+    }
 
     const lines = plan.map(target => {
       const count = target.sessions.length
@@ -89,26 +122,30 @@ export async function cleanScratch(ctx: HostContext, configuredRoot: string, inv
       signal.throwIfAborted()
       let unregistered = false
       try {
+        if (reviewed && !reviewed.has(scope(target))) throw new Error('Workspace changed since preview. Workspace kept. Run /scratch-clean to review again.')
         const state = await snapshot()
         const workspace = registry.get(target.id)
         const current = workspace && await inspect(workspace, state)
         if (!current || scope(current) !== scope(target) || await realpath(configuredRoot) !== root) throw new Error('Workspace or activity changed')
         signal.throwIfAborted()
-        if (!await registry.delete(target.id)) throw new Error('Workspace was already unregistered')
+        if (!await unregister(target.id, signal)) throw new Error('Workspace was already unregistered')
         unregistered = true
         if (target.directory) {
           signal.throwIfAborted()
           const remaining = await snapshot()
           if (registry.get(target.id)) throw new Error('Workspace was registered again')
-          const checked = await inspect({ ...target, sessionIds: target.sessions }, remaining)
+          const checked = await inspect({ ...target, sessionIds: target.members }, remaining)
           if (!checked || scope(checked) !== scope(target) || await realpath(configuredRoot) !== root) throw new Error('Directory, registration or activity changed; files kept')
           await deleteReviewedDirectory(target.path, target.directory, signal)
         }
         removed++
       } catch (error) {
+        const retained = registry.get(target.id)
+        if (retained && !unchanged(retained)) changed = true
         problems.push(`${target.path}${unregistered ? ' (removed from sidebar)' : ''}: ${errorText(error)}`)
       }
     }
+    finishDirect()
   } catch (error) {
     problems.push(errorText(error))
   }

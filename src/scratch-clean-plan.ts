@@ -23,12 +23,13 @@ export interface CleanupTarget {
   readonly id: string
   readonly path: string
   readonly title: string
+  readonly members: string[]
   readonly sessions: string[]
   readonly directory?: string
 }
 
 export function scope(target: CleanupTarget): string {
-  return JSON.stringify([target.id, target.path, target.sessions, target.directory])
+  return JSON.stringify([target.id, target.path, target.members, target.sessions, target.directory])
 }
 
 export function inspectScratch(
@@ -77,7 +78,10 @@ export function inspectScratch(
     const { id, title } = workspace
     const path = resolve(workspace.path)
     if (!eligiblePath(path)) return
-    const sessions = new Set(workspace.sessionIds)
+    // Directory users and registered members can overlap. A new attachment
+    // must invalidate file confirmation even when the directory user was known.
+    const members = [...workspace.sessionIds].sort()
+    const sessions = new Set(members)
     let directory: string | undefined
     if (files) {
       directory = await identity(path)
@@ -105,7 +109,7 @@ export function inspectScratch(
         })) return
       }
     }
-    return { id, title, path, sessions: [...sessions].sort(), ...(directory ? { directory } : {}) }
+    return { id, title, path, members, sessions: [...sessions].sort(), ...(directory ? { directory } : {}) }
   }
 
   return { snapshot, inspect }

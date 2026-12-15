@@ -71,7 +71,7 @@ export interface SessionSurfaceSnapshotLike {
 export interface SessionMessageLike {
   readonly role: string
   readonly content?: unknown
-  readonly source?: { readonly kind?: unknown }
+  readonly source?: { readonly kind?: unknown; readonly form?: unknown; readonly plugin?: unknown }
 }
 
 /** Read-only view of a live or prepared Session. */

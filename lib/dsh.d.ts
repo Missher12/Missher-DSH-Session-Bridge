@@ -68,6 +68,8 @@ export interface SessionMessageLike {
     readonly content?: unknown;
     readonly source?: {
         readonly kind?: unknown;
+        readonly form?: unknown;
+        readonly plugin?: unknown;
     };
 }
 /** Read-only view of a live or prepared Session. */

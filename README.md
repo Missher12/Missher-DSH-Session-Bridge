@@ -6,7 +6,7 @@
 
 为 DeepSeek Harness 显示与复制完整会话 ID，提供跨会话查询、读取和投递，以及临时工作区。
 
-- 包名 `@missher/dsh-session-bridge`。**1.2.0** 在支持原生等待的 DSH 上可观察目标会话空闲、需要输入或超时。官方 DSH 0.2.2-rc.5 同时支持安全删除与拖放移动。
+- 包名 `@missher/dsh-session-bridge`。**1.2.1** 在支持原生等待的 DSH 上可观察目标会话空闲、需要输入或超时。官方 DSH 0.2.2-rc.5 同时支持安全删除与拖放移动。
 - 会话 ID 收在左侧会话的三点菜单里，顶部标题栏不再显示额外 ID 控件。
 - 左侧三点菜单可复制完整 ID、工作目录或 `/bridge` 引用；任何会话都有二次确认的“删除会话…”，可把会话行直接拖到侧栏目标工作区。
 - 独立、可卸载的 Cordis Bundle；不需要另装兼容插件。不是 DeepSeek 官方产品。
@@ -14,20 +14,24 @@
 
 1.0.1 修复了多词会话标题重名时的误投。用完整 ID 可直接指定目标，投递保留正文换行、缩进和尾部空白。侧栏按点击的会话读取当前工作目录，并优先显示宿主的复制 ID 操作。
 
+1.2.1 修复了手动清理和会话读取的两个问题。预览或清理期间有新会话加入时，`/scratch-clean` 会保留原工作区和文件。重复确认不会把新成员视为已确认，需重新预览。`session_read` 会先排除宿主注入的工作目录变更、运行上下文等提示，再统计和截取对话。用户引用的提示文字和会话间投递的消息会保留。
+
+官方 DSH 0.3.0-rc.1 和 rc.2 暂不支持永久删除会话和跨工作区移动。
+
 ## 安装与更新
 
-从 [1.2.0 Release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.0) 下载 `missher-dsh-session-bridge-1.2.0.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。从 1.1.0 起，`yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
+从 [1.2.1 Release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.1) 下载 `missher-dsh-session-bridge-1.2.1.tgz` 和 `SHA256SUMS`。从 1.0.12 升级前，请留意旧版的 `/scratch-clean yes` 会同时删除目录。从 1.1.0 起，`yes` 注销工作区并保留文件，文件删除由独立的 `files` 确认流程处理。
 
 下载后可在包含两个文件的目录校验：macOS 用 `shasum -a 256 -c SHA256SUMS`，Linux 用 `sha256sum -c SHA256SUMS`。运行包已包含 `lib`，无需本地构建，也没有安装脚本。
 
 **Desktop：**打开“插件 → 添加插件”，选择本地 `.tgz` 或填写下面固定地址。确认版本及组件 `session-bridge` 已启用；按 Host 提示重新加载，必要时完全退出后重开。Desktop 的 `desktop` profile 由应用管理，使用应用内安装入口。
 
-固定下载地址见 [1.2.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.0/missher-dsh-session-bridge-1.2.0.tgz)。
+固定下载地址见 [1.2.1 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.1/missher-dsh-session-bridge-1.2.1.tgz)。
 
 **已有 DSH CLI 的 Web 用户：**在自己的 Web profile 安装；以下命令不修改 Desktop profile。
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.2.0.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.2.1.tgz
 ```
 
 首次测试使用独立 `DSH_HOME` / `DSH_AGENTS_HOME`。同时启用旧 `dsh-session-bridge`、开发别名 `session-bridge-dev` 或当前包的多个实例会重复注册工具。原位升级保留配置和数据。请等当前会话完成再更新，DSH 重载会使正在执行步骤里的旧工具注册失效。
@@ -186,7 +190,7 @@ pnpm run typecheck
 pnpm run build
 node --test --test-concurrency=1 "tests/*.test.mjs"
 pnpm pack --pack-destination ./dist
-node scripts/check-package-boundary.mjs ./dist/missher-dsh-session-bridge-1.2.0.tgz
+node scripts/check-package-boundary.mjs ./dist/missher-dsh-session-bridge-1.2.1.tgz
 ```
 
 SDK 链接只用于开发，不提交或进入 tarball。安装包包含预构建运行文件、对应源码、许可证及用户说明；开发脚本和历史本机回执留在 Git 仓库。Node 半边仅使用结构化 `ctx` 服务，不运行时导入任何 `@deepseek-ai/dsh-*`。客户端保留三个 Host 静态请求：`react`、`react/jsx-runtime`、`@deepseek-ai/dsh-client-ui-primitives`；没有新增运行时依赖。
