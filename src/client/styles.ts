@@ -1,146 +1,134 @@
 /** Style element id, so a hot reload replaces its own sheet instead of stacking copies. */
 const STYLE_ID = 'dsh-session-bridge-styles'
 
-/**
- * The chip's stylesheet.
- *
- * Every color comes from a DSH theme token, so the control inherits the active
- * light/dark theme instead of hardcoding a palette. Class names are prefixed
- * `dsh-sbc-` to keep them out of the app's own namespace.
- */
+/** All tokens and overrides are local to Bridge surfaces, including portals. */
 const STYLES = `
-.dsh-sb-menuSeparator { height: .5px; margin: 3px 2px; background: var(--dsw-alias-border-l2); }
-.dsh-sb-deleteHint {
-  box-sizing: border-box; max-inline-size: min(280px, calc(100% - 16px)); margin: 4px 8px; padding: 8px 12px;
-  border-radius: 6px; background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.5;
-  white-space: normal; overflow-wrap: anywhere;
+:where(button[role=menuitem]:has(.dsh-sb-actionIcon), .dsh-sbp-dialog, .dsh-sbp-notice, .dsh-sb-menuSeparator, .dsh-sb-deleteHint,
+       .dsh-sb-deleteSessionId, .dsh-sbc-root, .dsh-sbc-panel, .dsh-sb-drop-target) {
+  --sz-16: 16px; --sz-24: 24px; --sz-32: 32px; --sz-40: 40px;
+  --sp-0: 0px; --sp-4: 4px; --sp-8: 8px; --sp-12: 12px;
+  --sp-16: 16px; --sp-24: 24px; --sp-32: 32px;
+  --r-dialog: 24px; --r-nav: max(0px, calc(var(--r-dialog) - var(--sp-12)));
+  --r-group: 16px; --r-group-row: max(0px, calc(var(--r-group) - var(--sp-4)));
+  --r-ctl: 8px; --lh-label: 24px;
+  --ico-first-label: calc((var(--lh-label) - var(--sz-16)) / 2);
 }
-.dsh-sb-deleteSessionId { display: block; padding: 10px 12px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font: 13px/1.6 ui-monospace, SFMono-Regular, monospace; overflow-wrap: anywhere; }
-.dsh-sb-drop-target { outline: 2px solid var(--dsw-alias-brand-primary, #4f7cff); outline-offset: -2px; border-radius: 6px; }
-/*
- * One line, never shortened, always reachable.
- *
- * The header band is display flex with flex none on the actions band, the
- * surrounding title cluster is min-width 0, and the active session root clips
- * overflow. A percentage cap would resolve against the band's own content
- * width, not the row's remaining space, so the chip measures the width left for
- * it inside the clipping ancestor and writes that as an inline cap. The rules
- * here are the part of the layout that can be expressed statically:
- *
- * - the id lives in its own scroll region (.dsh-sbc-chipId), so the complete
- *   string stays on one line at every width and is read by scrolling that
- *   region sideways. Only the glyphs move; nothing is wrapped, ellipsised, or
- *   dropped, and no session- prefix is ever removed.
- * - the copy icon and the caret are flex none siblings outside that region, so
- *   a narrow window cannot scroll or shrink the buttons out of reach.
- * - white-space: nowrap stops at the id line. The expanded panel is a separate
- *   subtree with its own wrapping rules, so a long working directory or bridge
- *   reference is readable rather than cut off.
- */
-.dsh-sbc-root {
-  position: relative; display: inline-flex; align-items: stretch; gap: 0;
-  inline-size: max-content; min-inline-size: 0; flex-shrink: 0;
+.dsh-sbp-dialog[role=dialog], .dsh-sbp-notice[role=dialog] {
+  --dsw-elevation-prominent: none;
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--r-dialog);
+  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
 }
-.dsh-sbc-chip, .dsh-sbc-caret {
-  display: inline-flex; align-items: center; gap: 5px;
-  min-height: 22px; padding: 3px 7px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  background: transparent; color: var(--dsw-alias-label-secondary);
-  font-size: 11px; line-height: 1.35; cursor: pointer;
-  transition: color .12s ease, border-color .12s ease, background-color .12s ease;
+.dsh-sbp-notice[role=dialog] button { height: var(--sz-32); border-radius: var(--r-ctl); }
+.dsh-sbp-notice [role=alert] { overflow-wrap: anywhere; }
+.dsh-sbp-dialog[role=dialog] {
+  padding: var(--sp-24); width: min(440px, 100%); min-width: 0;
 }
-.dsh-sbc-chip { border-radius: 6px 0 0 6px; border-right-width: 0; min-inline-size: 0; }
-.dsh-sbc-caret { border-radius: 0 6px 6px 0; padding: 0 4px; flex: none; }
-.dsh-sbc-chip:hover, .dsh-sbc-caret:hover {
-  color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
+.dsh-sbp-page {
+  display: flex; flex-direction: column; gap: var(--sp-12);
+  text-align: start; min-inline-size: 0; font: inherit;
 }
-.dsh-sbc-chip:focus-visible, .dsh-sbc-caret:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px;
-}
-/*
- * The id's own scroll region. It may shrink to nothing so the buttons beside it
- * stay put, and it scrolls sideways rather than wrapping, ellipsising, or
- * cutting the string out of the document. Vertical overflow is hidden on
- * purpose: horizontal scrolling must not create a vertical scrollbar that
- * would change the control's height in the header. The tab stop is set in the
- * component, so the glyphs past the right edge stay reachable by keyboard.
- */
-.dsh-sbc-chipId {
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
-  letter-spacing: -.02em; overflow-wrap: normal; white-space: nowrap;
-  text-align: left; flex: 1 1 auto; min-inline-size: 0; inline-size: auto;
-  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
-  overscroll-behavior-x: contain;
-}
-.dsh-sbc-chipId:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
-.dsh-sbc-chipId::-webkit-scrollbar { inline-size: 0; block-size: 0; }
-.dsh-sbc-chipIcon { display: inline-flex; opacity: .55; flex: none; }
-.dsh-sbc-chip:hover .dsh-sbc-chipIcon { opacity: 1; }
-.dsh-sbc-chip[data-copy-state="copied"] { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.dsh-sbc-chip[data-copy-state="failed"] { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
-.dsh-sbc-caretGlyph { transition: transform .14s ease; }
-.dsh-sbc-caretOpen { transform: rotate(180deg); }
-/*
- * The panel renders in shell.overlay, above the frame, so it is positioned in
- * viewport coordinates from the control's rect — see anchoredStyle in
- * SessionIdChip. Only the placement is inline; everything structural is here.
- * The white-space rule below re-establishes ordinary wrapping for the panel's
- * own content, which inherits nothing from the header's id line.
- */
-.dsh-sbc-panel {
-  box-sizing: border-box; z-index: 60;
-  padding: 14px 16px;
-  border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 10px;
-  background: var(--dsw-alias-bg-overlay);
-  box-shadow: var(--dsw-elevation-soft, 0 8px 24px rgb(0 0 0 / 10%));
-  display: flex; flex-direction: column; gap: 10px;
-  overflow-y: auto; overflow-x: hidden;
-  white-space: normal; text-align: start;
-}
-.dsh-sbc-panelTitle {
-  font-size: 15px; line-height: 22px; font-weight: 600;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-sbc-row { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; }
-.dsh-sbc-rowHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dsh-sbc-rowLabel { font-size: 11px; color: var(--dsw-alias-label-secondary); }
-.dsh-sbc-rowCopy {
+.dsh-sbp-page h2 { margin: 0; color: inherit; font-size: 20px; font-weight: 600; line-height: 32px; }
+.dsh-sbp-page button, .dsh-sbp-search, .dsh-sbc-chip, .dsh-sbc-caret, .dsh-sbc-rowCopy {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px; padding: 0; cursor: pointer; flex: none;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px;
+  box-sizing: border-box; min-width: 0; height: var(--sz-32); gap: var(--sp-8);
+  margin: 0; padding: 0 var(--sp-12); border: 0; border-radius: var(--r-ctl);
   background: transparent; color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 13px; line-height: 20px; text-align: center; cursor: pointer;
 }
-.dsh-sbc-rowCopy:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
-.dsh-sbc-rowCopy[data-copy-state="copied"] { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.dsh-sbc-rowCopy[data-copy-state="failed"] { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
-/*
- * Panel values wrap. A working directory or a /bridge reference is long and has
- * no natural break opportunity, so the anywhere rule is what keeps it inside the
- * panel instead of widening it or getting cut off.
- */
-.dsh-sbc-rowValue {
-  display: block; padding: 5px 7px; border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-2);
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
-  font-size: 11px; color: var(--dsw-alias-label-primary);
-  white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+.dsh-sbp-page button:hover:enabled, .dsh-sbc-chip:hover, .dsh-sbc-caret:hover, .dsh-sbc-rowCopy:hover {
+  background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary);
 }
-.dsh-sbc-rowHint { margin: 0; font-size: 11px; line-height: 1.45; color: var(--dsw-alias-label-secondary); }
-.dsh-sbp-status {
-  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
-  padding: 6px 12px; border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-secondary);
-  font-size: 12px; z-index: 60;
+.dsh-sbp-page button:active:enabled { background: var(--dsw-alias-interactive-bg-active); }
+.dsh-sbp-page button:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+.dsh-sbp-page :is(button, input):focus-visible, .dsh-sbc-root :focus-visible, .dsh-sbc-rowCopy:focus-visible {
+  outline: 2px solid var(--dsw-alias-link); outline-offset: 0;
 }
-.dsh-sbp-hint {
-  max-width: 420px; margin: 8px auto 0; padding: 0 12px;
-  font-size: 12px; line-height: 1.5; text-align: center;
+.dsh-sbp-page .dsh-sbp-back { align-self: flex-start; padding: 0; gap: var(--sp-4); }
+.dsh-sbp-search { cursor: text; width: 100%; background: var(--dsw-alias-bg-module-platform); color: inherit; }
+.dsh-sbp-search::placeholder { color: var(--dsw-alias-label-tertiary); }
+.dsh-sbp-group {
+  display: flex; flex-direction: column; padding: var(--sp-4);
+  background: var(--dsw-alias-bg-module-platform);
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--r-group);
+}
+.dsh-sbp-page .dsh-sbp-row {
+  position: relative; align-items: flex-start; justify-content: flex-start; text-align: start;
+  border-radius: var(--r-group-row); height: var(--sz-40); padding: var(--sp-8) var(--sp-12);
+  color: var(--dsw-alias-label-primary); font-size: 14px; line-height: var(--lh-label); font-weight: 500;
+}
+.dsh-sbp-row + .dsh-sbp-row::before {
+  content: ""; position: absolute; top: 0; inset-inline: var(--sp-12);
+  height: 1px; background: var(--dsw-alias-border-l2);
+}
+.dsh-sbp-row[aria-current=true] { background: var(--dsw-alias-bg-layer-1); }
+.dsh-sbp-row[aria-current=true]::before, .dsh-sbp-row[aria-current=true] + .dsh-sbp-row::before { display: none; }
+.dsh-sbp-icon {
+  display: inline-flex; flex: none; width: var(--sz-16); height: var(--sz-16);
+  margin-block-start: var(--ico-first-label); color: var(--dsw-alias-label-secondary);
+}
+.dsh-sbp-row:disabled .dsh-sbp-icon, .dsh-sbp-row[aria-current=true] .dsh-sbp-icon { color: inherit; }
+.dsh-sbp-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-sbp-pages {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--sp-8);
+  color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums;
+}
+.dsh-sbp-pages button { border: 1px solid var(--dsw-alias-border-l1); }
+.dsh-sbp-status, .dsh-sbp-hint, .dsh-sb-deleteHint, .dsh-sbc-rowHint {
+  margin: 0; font-size: 12px; line-height: 16px; white-space: normal; overflow-wrap: anywhere;
   color: var(--dsw-alias-label-secondary);
 }
+.dsh-sbp-group .dsh-sbp-status { padding: var(--sp-12); text-align: center; }
+@media (max-height: 620px) {
+  .dsh-sbp-dialog[role=dialog] { padding: var(--sp-12); }
+  .dsh-sbp-page { gap: var(--sp-8); }
+  .dsh-sbp-page .dsh-sbp-row { height: var(--sz-32); padding-block: var(--sp-4); }
+}
+
+/* Only our own actions inside the Host's shared menu. */
+button[role=menuitem]:has(.dsh-sb-actionIcon) {
+  min-height: var(--sz-32); padding: var(--sp-4) var(--sp-8); gap: var(--sp-8);
+  border-radius: var(--r-ctl); line-height: var(--lh-label);
+}
+button[role=menuitem] > span:has(.dsh-sb-actionIcon),
+button[role=menuitem] svg.dsh-sb-actionIcon {
+  width: var(--sz-16); height: var(--sz-16); min-width: var(--sz-16); min-height: var(--sz-16);
+}
+.dsh-sb-menuSeparator { height: 1px; margin: var(--sp-4) var(--sp-8); background: var(--dsw-alias-border-l2); }
+.dsh-sb-deleteHint {
+  box-sizing: border-box; max-inline-size: min(280px, 100%); padding: var(--sp-8) var(--sp-12);
+}
+.dsh-sb-deleteSessionId, .dsh-sbc-rowValue {
+  display: block; min-inline-size: 0; color: var(--dsw-alias-label-primary);
+  font: 13px/20px ui-monospace, SFMono-Regular, monospace; white-space: normal; overflow-wrap: anywhere;
+}
+.dsh-sb-deleteSessionId { padding: var(--sp-8) var(--sp-12); border-radius: var(--r-ctl); background: var(--dsw-alias-bg-module-platform); }
+.dsh-sb-drop-target { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: -2px; border-radius: var(--r-ctl); }
+
+/* Exported compatibility chip. Key navigation pans only the full ID string. */
+.dsh-sbc-root { position: relative; display: inline-flex; align-items: stretch; inline-size: max-content; min-inline-size: 0; flex-shrink: 0; }
+.dsh-sbc-chip, .dsh-sbc-caret, .dsh-sbc-rowCopy { border: 1px solid var(--dsw-alias-border-l1); }
+.dsh-sbc-chip { border-radius: var(--r-ctl) 0 0 var(--r-ctl); border-right: 0; padding-inline: var(--sp-8); }
+.dsh-sbc-caret { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; flex: none; width: var(--sz-32); padding: 0; }
+.dsh-sbc-chipId {
+  font-family: ui-monospace, SFMono-Regular, monospace; white-space: nowrap; text-align: start;
+  flex: 1 1 auto; min-inline-size: 0; overflow: hidden;
+}
+.dsh-sbc-chipIcon { display: inline-flex; flex: none; }
+:is(.dsh-sbc-chip, .dsh-sbc-rowCopy)[data-copy-state=copied] { color: var(--dsw-alias-label-primary); }
+:is(.dsh-sbc-chip, .dsh-sbc-rowCopy)[data-copy-state=failed] { color: var(--dsw-alias-state-error-primary); }
+.dsh-sbc-caretOpen { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) { .dsh-sbc-caretGlyph { transition: transform .14s ease; } }
+.dsh-sbc-panel {
+  box-sizing: border-box; z-index: 60; padding: var(--sp-16);
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--r-dialog);
+  background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary);
+  display: flex; flex-direction: column; gap: var(--sp-12); white-space: normal; text-align: start;
+}
+.dsh-sbc-panelTitle { font-size: 14px; line-height: var(--lh-label); font-weight: 600; }
+.dsh-sbc-row { display: flex; flex-direction: column; gap: var(--sp-4); min-inline-size: 0; }
+.dsh-sbc-rowHead { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
+.dsh-sbc-rowLabel { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.dsh-sbc-rowCopy { width: var(--sz-24); height: var(--sz-24); padding: 0; flex: none; }
 `
 
 /** Install the chip's stylesheet, replacing any sheet a previous generation left. */

@@ -4,11 +4,11 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { lstat, readdir, unlink } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { HostContext } from './dsh.ts'
 import { warn } from './dsh.ts'
-import { admitLifecycleHost, digest, hasLegacyDeletion, LEGACY, missing, patchLifecycleMethod, refuse, supportsBundledMovement } from './session-lifecycle-host.ts'
+import { admitLifecycleHost, controllerHandle, digest, hasLegacyDeletion, isRc2SessionFile, LEGACY, missing, patchLifecycleMethod, refuse, supportsBundledMovement } from './session-lifecycle-host.ts'
 import type { Agent, AgentHandle, Agents, Cache, Handle, Header, Lease, LeaseClass, MoveHandle, Persistence, Query, Workspace } from './session-lifecycle-host.ts'
 import { LifecycleJournal, syncDirectory } from './session-lifecycle-journal.ts'
 import type { DeletionRecord } from './session-lifecycle-journal.ts'
@@ -20,7 +20,8 @@ export interface SessionDeletion { deleteSession(id: string): Promise<void> }
 interface Ownership { active: boolean; movedClaim?: { original: string; target: string } }
 
 /** Install for a reviewed composition, including the old lifecycle decorator. */
-export function registerSessionDeletion(ctx: HostContext): () => JsonlDeletion | undefined {
+export function registerSessionDeletion(ctx: HostContext) {
+  let initializing: Promise<void> | undefined
   let available: JsonlDeletion | undefined
   ctx.inject(['sessionPersistence', 'workspaceRegistry', 'sessionProjectionCache', 'sessionQuery', 'sessionController', 'agents', 'sessions'], scope => {
     const controller = scope.get('sessionController') as { deleteSession?: unknown; deleteArchivedSession?: unknown }
@@ -40,6 +41,7 @@ export function registerSessionDeletion(ctx: HostContext): () => JsonlDeletion |
           warn(scope, `session-bridge: deletion companion unavailable: ${String(error)}`)
         }
       })()
+      initializing = ready
       return async () => {
         closing = true
         available = undefined
@@ -48,7 +50,7 @@ export function registerSessionDeletion(ctx: HostContext): () => JsonlDeletion |
       }
     }, 'session-bridge: deletion companion')
   })
-  return () => available
+  return Object.assign(() => available, { ready: () => initializing })
 }
 
 /** One reviewed service instance; exported for genuine Host integration checks. */
@@ -59,6 +61,7 @@ export class JsonlDeletion implements SessionDeletion {
   private readonly cache: Cache | undefined
   private readonly agents: Agents
   private readonly legacy: boolean
+  private readonly rc2: boolean
   private leaseClass?: LeaseClass
   private journal!: LifecycleJournal
   private movement?: SessionWorkspaceMoves
@@ -79,10 +82,11 @@ export class JsonlDeletion implements SessionDeletion {
     this.cache = bound.cache
     this.agents = bound.agents
     this.legacy = bound.legacy
+    this.rc2 = bound.rc2
   }
 
   async initialize(): Promise<void> {
-    const supportsMove = await supportsBundledMovement(this.ctx)
+    const supportsMove = await supportsBundledMovement(this.ctx, this.rc2)
     this.journal = await LifecycleJournal.open(this.persistence.root)
     this.guardStorage()
     this.captureOwnership()
@@ -127,6 +131,9 @@ export class JsonlDeletion implements SessionDeletion {
       }, async directory => {
         await this.assertStoredIdle(id, 'delete')
         await this.artifacts(directory)
+        // A background job can start while the controller drains or the
+        // writer lease is acquired. Recheck before recording durable intent.
+        if (this.rc2) await this.assertNoActivity(id, 'delete')
         const record: DeletionRecord = { version: 1, id, directory: relative(this.journal.root, directory), done: false }
         await this.journal.writeDeletion(record)
         await this.cleanup(record, directory)
@@ -157,24 +164,36 @@ export class JsonlDeletion implements SessionDeletion {
     try { await operation } finally { this.pending.delete(operation); this.mutating.delete(id) }
   }
 
-  /** Refuse queued or background work before releasing the API controller's writer. */
-  private async releaseIdle(id: string, kind: 'delete' | 'move', beforeRelease?: () => Promise<void>): Promise<void> {
-    const active = (agent: Agent): boolean => agent.status === 'running' || !!(agent.inbox.nextTurn.length || agent.inbox.nextStep.length)
-    const agent = this.agents.get(id)
-    const handle = this.handles.get(id)
-    const owned = () => new Error(kind === 'delete' ? 'session/delete-owned' : 'session/move-busy')
-    if (agent !== undefined) {
-      if (active(agent)) throw new Error(`session/${kind}-active`)
-      if (handle?.agent !== agent) throw owned()
-    }
+  private async assertNoActivity(id: string, kind: 'delete' | 'move'): Promise<void> {
     const ctx = this.ctx as HostContext & {
       waterfall(name: string, request: { sessionId: string }, fallback: () => Promise<unknown[]>): Promise<unknown[]>
     }
     if ((await ctx.waterfall('workspace/session-activity', { sessionId: id }, async () => [])).length) {
       throw new Error(`session/${kind}-active`)
     }
+  }
+
+  /** Refuse queued or background work before releasing the API controller's writer. */
+  private async releaseIdle(id: string, kind: 'delete' | 'move', beforeRelease?: () => Promise<void>): Promise<void> {
+    const active = (agent: Agent): boolean => agent.status === 'running' || !!(agent.inbox.nextTurn.length || agent.inbox.nextStep.length)
+    const agent = this.agents.get(id)
+    const handle = this.handles.get(id) ?? (this.rc2 && agent ? controllerHandle(this.ctx, agent) : undefined)
+    const owned = () => new Error(kind === 'delete' ? 'session/delete-owned' : 'session/move-busy')
+    if (agent !== undefined) {
+      if (active(agent)) throw new Error(`session/${kind}-active`)
+      if (handle?.agent !== agent) throw owned()
+    }
+    await this.assertNoActivity(id, kind)
     await beforeRelease?.()
     if (agent !== undefined && this.agents.get(id) === agent && handle !== undefined) {
+      if (this.rc2) {
+        // Newly created blank sessions have no log until explicitly flushed.
+        // Do this while the controller still owns the original writer.
+        const sessions = this.ctx.get('sessions') as { flush(session: Agent['session']): Promise<boolean> }
+        if (!await sessions.flush(agent.session)) throw owned()
+        await this.assertNoActivity(id, kind)
+        if (this.agents.get(id) !== agent) throw owned()
+      }
       if (active(agent)) throw new Error(`session/${kind}-active`)
       await handle.dispose()
       this.handles.delete(id)
@@ -203,14 +222,19 @@ export class JsonlDeletion implements SessionDeletion {
       if (await adapter.journal.deletion(id)) return undefined
       return Reflect.apply(original, this, [id, ...args])
     })
+    type Artifact = { header: Header }
+    type Catalog = Artifact[] | { artifacts: Artifact[]; revisions: readonly unknown[] }
     const backend = this.persistence as Persistence & {
       create(header: Header, options?: unknown): Promise<Handle>
-      listArtifacts(signal?: AbortSignal): Promise<{ header: Header }[]>
+      listArtifacts(signal?: AbortSignal): Promise<Catalog>
     }
     this.wrap(backend, 'listArtifacts', original => async function (this: Persistence, ...args: never[]) {
-      const rows = await Reflect.apply(original, this, args) as { header: Header }[]
-      const kept = await Promise.all(rows.map(async row => await adapter.journal.deletion(row.header.id) ? undefined : row))
-      return kept.filter(row => row !== undefined)
+      const catalog = await Reflect.apply(original, this, args) as Catalog
+      const rows = Array.isArray(catalog) ? catalog : catalog.artifacts
+      const hidden = await adapter.journal.deletionFilter()
+      if (!hidden) return catalog
+      const artifacts = rows.filter(row => !hidden(row.header.id))
+      return Array.isArray(catalog) ? artifacts : { ...catalog, artifacts }
     })
     this.wrap(backend, 'open', original => {
       this.openWriter = id => Reflect.apply(original, backend, [id, 'write']) as Promise<MoveHandle>
@@ -236,12 +260,27 @@ export class JsonlDeletion implements SessionDeletion {
         return handle
       })
     })
-    const workspace = this.workspace as Workspace & { indexHeader(header: Header): Promise<void> }
-    this.wrap(workspace, 'indexHeader', original => async function (this: Workspace, header: Header) {
-      if (!await adapter.journal.deletion(header.id)) await Reflect.apply(original, this, [header])
-      // indexHeader has an async realpath: do not reinsert a concurrently deleted header.
-      if (await adapter.journal.deletion(header.id)) adapter.forgetHeader(header.id)
-    })
+    if (this.rc2) {
+      // In 0.3 the single-header insertion is synchronous and requires the
+      // resolved cwd. Keep that operation intact and guard the batch instead.
+      const workspace = this.workspace as Workspace & { indexHeaders(headers: readonly Header[]): Promise<void> }
+      this.wrap(workspace, 'indexHeaders', original => async function (this: Workspace, headers: readonly Header[]) {
+        await Reflect.apply(original, this, [headers])
+        const hidden = await adapter.journal.deletionFilter()
+        if (hidden) {
+          for (const header of headers) {
+            if (hidden(header.id)) adapter.forgetHeader(header.id)
+          }
+        }
+      })
+    } else {
+      const workspace = this.workspace as Workspace & { indexHeader(header: Header): Promise<void> }
+      this.wrap(workspace, 'indexHeader', original => async function (this: Workspace, header: Header) {
+        if (!await adapter.journal.deletion(header.id)) await Reflect.apply(original, this, [header])
+        // indexHeader has an async realpath: do not reinsert a concurrently deleted header.
+        if (await adapter.journal.deletion(header.id)) adapter.forgetHeader(header.id)
+      })
+    }
     if (this.cache !== undefined) {
       const cache = this.cache as Cache & { put(id: string, ...args: never[]): Promise<void> }
       this.wrap(cache, 'put', original => async function (this: Cache, id: string, ...args: never[]) {
@@ -290,7 +329,8 @@ export class JsonlDeletion implements SessionDeletion {
         })
       }, this.legacy && key !== 'fork' ? LEGACY.owner : undefined)
     }
-    for (const key of ['create', 'resume'] as const) {
+    const factories = this.rc2 ? ['create', 'resume', 'createFromData'] : ['create', 'resume']
+    for (const key of factories) {
       this.wrap(this.agents as Agents & Record<typeof key, unknown>, key, original => async function (this: object, ...args: never[]) {
         const handle = await Reflect.apply(original, this, args) as AgentHandle
         if (adapter.ownership.getStore()?.active) adapter.handles.set(handle.agent.id, handle)
@@ -330,10 +370,11 @@ export class JsonlDeletion implements SessionDeletion {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (entry.name === 'session.lock' && entry.isFile()) continue
       if (this.legacy && entry.isFile() && ['session.lifecycle.lock', 'session.deleted'].includes(entry.name)) continue
-      if (!entry.isFile() || (!/^session\.(?:v\d+\.jsonl(?:\.zstd)?|migration\.[\w-]+\.jsonl(?:\.zstd)?\.tmp)$/u.test(entry.name)
-        && !(this.legacy && /^session\.deleted\.\d+\.[a-f0-9]{12}$/u.test(entry.name)))) {
-        refuse('unsupported')
-      }
+      const recognized = this.rc2
+        ? isRc2SessionFile(entry.name, this.persistence.compression)
+        : /^session\.(?:v\d+\.jsonl(?:\.zstd)?|migration\.[\w-]+\.jsonl(?:\.zstd)?\.tmp)$/u.test(entry.name)
+          || (this.legacy && /^session\.deleted\.\d+\.[a-f0-9]{12}$/u.test(entry.name))
+      if (!entry.isFile() || !recognized) refuse('unsupported')
       files.push(join(directory, entry.name))
     }
     return files
@@ -352,6 +393,12 @@ export class JsonlDeletion implements SessionDeletion {
     let lifecycle: Lease | undefined
     try {
       const directory = await locateDirectory()
+      if (this.rc2) {
+        // Replays must match the native encoded session ID even when the
+        // current generation has already been removed by an interrupted run.
+        const storage = this.persistence as Persistence & { locate(header: Header): { path: string } }
+        if (basename(directory) !== basename(dirname(storage.locate({ id }).path))) refuse('unsupported')
+      }
       if (this.legacy) {
         lifecycle = await this.leaseClass!.acquire(directory, id, 'session.lifecycle.lock')
         await this.assertNoChildren(id)

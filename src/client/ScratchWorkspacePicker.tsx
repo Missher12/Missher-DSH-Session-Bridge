@@ -1,113 +1,128 @@
-/**
- * A drop-in replacement for the blank-session workspace picker that adds one
- * row: **not in a workspace**.
- *
- * DSH's New Session screen offers exactly one route — pick a registered
- * Workspace, or adopt a host directory *as* a Workspace (`添加工作区…`). There
- * is no way to say "put me somewhere throwaway and don't make it a project",
- * which is why scratch folders created by the host half's `session_scratch`
- * end up littering that very list.
- *
- * ## Why this is a replacement and not a contribution
- *
- * `conversation.hero.workspace` is a `single` slot: occupancy is per priority,
- * and a different priority *shadows* rather than composes. There is no list
- * seat anywhere in the hero — `conversation.hero.workspace`,
- * `.directoryFlow`, `.agentPreset`, and `.brand.mark` are all `single`, and the
- * only free one is the whale logo. So the row cannot be added beside the
- * shipped one; the only way in is to take the cell.
- *
- * The shipped implementation could not be wrapped either: its `renderSlot` for
- * the `conversation.hero.workspace.directoryFlow` child is synthesized by the
- * render machinery from the entry's own `children` declaration, and
- * re-declaring that slot name throws (`slot "…" is already declared`) because
- * shadowing does not unregister the shadowed entry.
- *
- * So this component reproduces the shipped picker — same primitives, same
- * states, same error surface — from
- * `@deepseek-ai/dsh-client-ui-workspace/src/client/WorkspacePicker.tsx`, and
- * replaces only the directory-flow indirection with a direct call to the same
- * host chooser the native occupant used (`uiWorkspace.pickDirectory()`). Every
- * host interaction sits behind a `try`/`catch` that reports through this
- * component's own error dialog, so a changed Host contract degrades into a
- * visible message instead of taking the New Session screen down.
- *
- * @module dsh-session-bridge/client/ScratchWorkspacePicker
- */
-
-import { useCallback } from 'react'
-import type { ReactNode } from 'react'
-import { Button, IconFolderCloseRegular, IconPlusOutlineRegular, IconSparkleRegular, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+/** New Session owns the trigger. Its single workspace slot supplies this view. */
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
+import {
+  Button, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconFolderCloseRegular,
+  IconPlusOutlineRegular, IconSparkleRegular, Modal,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import { translateBridgeText as text } from './locales.js'
 import { ADD_WORKSPACE, RETRY, SCRATCH, useScratchPicker } from './scratch-picker-model.js'
 import type { ScratchWorkspacePickerProps } from './scratch-picker-model.js'
 
 export type { ScratchPickerInjected, ScratchWorkspacePickerProps } from './scratch-picker-model.js'
 
-/**
- * Render the blank-session picker with the extra "not in a workspace" row.
- * @param props - owner share, the injected host callbacks, and the translator.
- * @returns the menu and its error dialog.
- */
-export function ScratchWorkspacePicker(props: ScratchWorkspacePickerProps): ReactNode {
-  const { open, anchorRef, selectedId, onClose, t } = props
+type PickerState = ReturnType<typeof useScratchPicker>
+type ViewProps = Pick<ScratchWorkspacePickerProps, 'selectedId' | 'onClose' | 't'> & { state: PickerState }
+
+// Arrow navigation supplements native Tab, Enter and Space. The Host modal
+// handles IME-aware Escape, outside clicks, focus containment and restoration.
+function navigate(event: KeyboardEvent<HTMLElement>): void {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
+  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  const current = rows.indexOf(event.target as HTMLButtonElement)
+  if (current < 0) return
+  const last = rows.length - 1
+  const index = { ArrowDown: current === last ? 0 : current + 1, ArrowUp: current === 0 ? last : current - 1,
+    Home: 0, End: last }[event.key]
+  if (typeof index !== 'number') return
+  event.preventDefault()
+  rows[index]?.focus()
+}
+
+function WorkspacePage({ selectedId, onClose, t, state }: ViewProps): ReactNode {
   const {
     snapshot, workspaces, scratch, scratchTitle, scratchWorkspaceId, canListWorkspaces,
-    busy, error, lookingUpScratch, lookupFailed, handleSelect, closeModal,
-  } = useScratchPicker(props)
+    busy, lookingUpScratch, lookupFailed, handleSelect,
+  } = state
+  const list = useRef<HTMLElement>(null)
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState<number>()
+  const projects = canListWorkspaces ? workspaces.filter(w => w.workspaceId !== scratchWorkspaceId) : []
+  const searchable = projects.length > 12
+  const term = searchable ? query.trim().toLocaleLowerCase() : ''
+  const matches = term ? projects.filter(w => w.title.toLocaleLowerCase().includes(term)) : projects
+  const size = 5
+  const pages = Math.ceil(matches.length / size)
+  const selectedPage = Math.max(0, Math.floor(matches.findIndex(w => w.workspaceId === selectedId) / size))
+  const current = Math.max(0, Math.min(page ?? selectedPage, pages - 1))
+  const title = text(t, 'picker.choose')
 
-  const getAnchorRect = useCallback(
-    () => anchorRef?.current?.getBoundingClientRect() ?? null,
-    [anchorRef],
+  function row(id: string, label: string, icon: ReactNode, disabled = false) {
+    return (
+      <button key={id} type="button" className="dsh-sbp-row" data-id={id}
+        disabled={busy || disabled} aria-current={selectedId === id ? 'true' : undefined}
+        title={label} onClick={() => handleSelect(id)}>
+        <span className="dsh-sbp-icon" aria-hidden="true">{icon}</span>
+        <span className="dsh-sbp-label">{label}</span>
+        {selectedId === id && <span className="dsh-sbp-icon" aria-hidden="true"><IconCheckOutlineRegular size={16} /></span>}
+      </button>
+    )
+  }
+
+  // Keep both creation routes available on every page, including no matches.
+  // Closing the view discards its filter and page without resetting the model.
+  return (
+    <Modal headless backdropBlur={false} open title={title} onClose={onClose} className="dsh-sbp-dialog">
+      <div className="dsh-sbp-page">
+        <button className="dsh-sbp-back" type="button" data-modal-autofocus onClick={onClose}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            const rows = list.current?.querySelectorAll<HTMLButtonElement>('button:enabled')
+            if (!rows?.length) return
+            event.preventDefault()
+            rows[event.key === 'ArrowUp' ? rows.length - 1 : 0]?.focus()
+          }}>
+          <IconChevronLeftOutlineRegular size={16} />{text(t, 'picker.back')}
+        </button>
+        <h2>{title}</h2>
+        {searchable && <input className="dsh-sbp-search" type="text" value={query}
+          aria-label={text(t, 'picker.search')} placeholder={text(t, 'picker.search')}
+          onChange={event => { setQuery(event.currentTarget.value); setPage(0) }} />}
+        <nav aria-label={title} ref={list} onKeyDown={navigate} className="dsh-sbp-group">
+          {matches.slice(current * size, (current + 1) * size).map(workspace =>
+            row(workspace.workspaceId, workspace.title, <IconFolderCloseRegular size={16} />))}
+          {term && !matches.length && <div className="dsh-sbp-status" role="status">{text(t, 'picker.noMatches')}</div>}
+          {lookupFailed && row(RETRY, text(t, 'picker.retry'), <IconFolderCloseRegular size={16} />, lookingUpScratch)}
+          {row(ADD_WORKSPACE, text(t, 'picker.addWorkspace'), <IconPlusOutlineRegular size={16} />)}
+          {row(scratch?.workspaceId ?? SCRATCH, scratch?.title ?? (busy ? text(t, 'picker.starting') : scratchTitle),
+            <IconSparkleRegular size={16} />, scratch === undefined && (lookingUpScratch || lookupFailed))}
+        </nav>
+        {pages > 1 && (
+          <div className="dsh-sbp-pages">
+            <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>{text(t, 'picker.previous')}</button>
+            <span aria-live="polite">{current + 1} / {pages}</span>
+            <button type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>{text(t, 'picker.next')}</button>
+          </div>
+        )}
+        {(snapshot.phase === 'pending' || lookingUpScratch) && (
+          <div className="dsh-sbp-status" role="status">{text(t, 'picker.loading')}</div>
+        )}
+        {!workspaces.length && <div className="dsh-sbp-hint" role="note">{text(t, 'picker.scratchHint')}</div>}
+      </div>
+    </Modal>
   )
+}
 
-  const workspaceItems: MenuEntry[] = (canListWorkspaces ? workspaces : []).filter(workspace => workspace.workspaceId !== scratchWorkspaceId).map(workspace => ({
-    id: workspace.workspaceId,
-    label: workspace.title,
-    icon: <IconFolderCloseRegular size={16} />,
-    disabled: busy,
-  }))
-
-  // The fixed-directory identity is last in the same scrolling list. Reuse
-  // its real id and saved title; a same-named project stays in the main list.
-  const addEntries: MenuEntry[] = [
-    {
-      id: ADD_WORKSPACE,
-      label: text(t, 'picker.addWorkspace'),
-      icon: <IconPlusOutlineRegular size={16} />,
-      disabled: busy,
-    },
-  ]
-  const retryEntries: MenuEntry[] = lookupFailed ? [{
-    id: RETRY, label: text(t, 'picker.retry'), disabled: busy || lookingUpScratch,
-  }] : []
-  const scratchEntries: MenuEntry[] = [{
-      id: scratch?.workspaceId ?? SCRATCH,
-      label: scratch?.title ?? (busy ? text(t, 'picker.starting') : scratchTitle),
-      icon: <IconSparkleRegular size={16} />,
-      disabled: busy || (scratch === undefined && (lookingUpScratch || lookupFailed)),
-    }]
-  const items: MenuEntry[] = [...workspaceItems, ...retryEntries, ...addEntries, ...scratchEntries]
+export function ScratchWorkspacePicker(props: ScratchWorkspacePickerProps): ReactNode {
+  const { open, anchorRef, selectedId, onClose, t } = props
+  const state = useScratchPicker(props)
+  const { error, closeModal } = state
+  // The owner renders its button outside this slot. Announce the replacement
+  // dialog only while this instance owns the trigger, including on hot unload.
+  useLayoutEffect(() => {
+    const trigger = anchorRef?.current
+    if (!trigger || trigger.getAttribute('aria-haspopup') !== 'menu') return
+    trigger.setAttribute('aria-haspopup', 'dialog')
+    return () => {
+      if (trigger.getAttribute('aria-haspopup') === 'dialog') trigger.setAttribute('aria-haspopup', 'menu')
+    }
+  }, [anchorRef])
 
   return (
     <>
-      <Menu
-        open={open}
-        anchor={null}
-        items={items}
-        selectedId={selectedId}
-        onSelect={handleSelect}
-        onClose={onClose}
-        side="bottom"
-        portal
-        getAnchorRect={getAnchorRect}
-      />
-      {open && (snapshot.phase === 'pending' || lookingUpScratch) && (
-        <div className="dsh-sbp-status" role="status">{text(t, 'picker.loading')}</div>
-      )}
+      {open && <WorkspacePage state={state} selectedId={selectedId} onClose={onClose} t={t} />}
       <Modal
-        open={error !== null}
+        open={error !== null} backdropBlur={false} className="dsh-sbp-notice"
         onClose={closeModal}
         closeLabel={text(t, 'panel.close')}
         title={text(t, 'picker.errorTitle')}
@@ -115,13 +130,6 @@ export function ScratchWorkspacePicker(props: ScratchWorkspacePickerProps): Reac
       >
         <div role="alert">{error}</div>
       </Modal>
-      {/* The scratch row's own explanation, surfaced while it is the only entry
-          (no Workspaces yet) so the choice is legible before it is made. */}
-      {open && workspaces.length === 0 && (
-        <div className="dsh-sbp-hint" role="note">
-          {text(t, 'picker.scratchHint')}
-        </div>
-      )}
     </>
   )
 }

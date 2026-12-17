@@ -425,3 +425,61 @@ it('releases a pending move on unload and ignores a late success receipt', async
   assert.equal(actions.getSnapshot(), null)
   assert.equal(refreshed, 0)
 })
+
+it('clears only the still-selected deleted conversation on a matching success reply', async () => {
+  for (const mode of ['current', 'different', 'switched', 'rejected', 'mismatch', 'unloaded', 'unavailable']) {
+    let selected = mode === 'different' ? 'other' : 'victim'
+    let clears = 0, refreshes = 0
+    const uiWorkspace = {
+      get mainReference() { return { sessionId: selected } },
+      selection: { getSnapshot: () => ({ sessionId: selected }) },
+      clearMain() { clears++ },
+    }
+    if (mode === 'unavailable') delete uiWorkspace.clearMain
+    let actions
+    client.apply({
+      uiWorkspace, workspaces: { list: {} },
+      sessions: { refresh: () => { refreshes++ }, list: {} },
+      slots: {
+        inject(_slot, bind) { bind() },
+        register(options) {
+          if (options.name === 'shell.overlay' && options.inject) {
+            actions ??= options.inject().deleteActions
+          }
+          return () => {}
+        },
+      },
+      effect() {},
+    })
+    const pending = Promise.withResolvers()
+    request = () => pending.promise
+    actions.request('victim')
+    const confirmation = actions.confirm()
+    if (mode === 'switched') selected = 'other'
+    if (mode === 'unloaded') actions.dispose()
+    pending.resolve(Response.json({ ok: mode !== 'rejected', value: { sessionId: mode === 'mismatch' ? 'other' : 'victim' } }))
+    await confirmation
+    assert.equal(clears, mode === 'current' ? 1 : 0, mode)
+    assert.equal(refreshes, ['rejected', 'mismatch', 'unloaded'].includes(mode) ? 0 : 1, mode)
+  }
+})
+
+it('uses the session cwd when the directory projection is explicitly null', async () => {
+  const list = { getSnapshot: () => ({ byId: {
+    known: { cwd: '/example', projectionValues: { workingDirectory: null } },
+    missing: { projectionValues: { workingDirectory: null } },
+  } }) }
+  const remote = { projections: async () => ({
+    ok: true, value: { kind: 'sequenced', values: { workingDirectory: null } },
+  }) }
+  for (const reader of [undefined, remote]) {
+    const copied = []
+    const actions = client.createSessionCopyActions({ list },
+      async text => { copied.push(text); return 'copied' }, () => reader)
+    await actions.copy('cwd', 'known')
+    await actions.copy('cwd', 'missing')
+    assert.deepEqual(copied, ['/example'])
+    assert.equal(actions.getSnapshot().key, 'menu.cwdUnavailable')
+    actions.dispose()
+  }
+})

@@ -1,4 +1,5 @@
 /** Native context-menu contributions on Hosts that no longer use legacy row cells. */
+import { createElement } from 'react'
 import { IconFolderCloseRegular, IconLinkOutlineRegular, IconTrashOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ClientContextLike } from './context.js'
 import type { createSessionCopyActions } from './session-menu.js'
@@ -74,7 +75,8 @@ export function registerSessionContextMenu(
       'sessionBridge.cwd': IconFolderCloseRegular,
       'sessionBridge.bridge': IconLinkOutlineRegular,
       'sessionBridge.delete': IconTrashOutlineRegular,
-    })) ctx.slots.register({ name: 'contextMenu.icon', key }, Icon)
+    })) ctx.slots.register({ name: 'contextMenu.icon', key }, () =>
+      createElement(Icon, { size: 16, className: 'dsh-sb-actionIcon' }))
   })
   ctx.effect(() => menus.register({
     id: 'sessionBridge.copy', target: 'session', order: 510,

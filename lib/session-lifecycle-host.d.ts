@@ -1,4 +1,6 @@
 import type { HostContext } from './dsh.ts';
+/** The first generation is unnumbered. Reject mixed encodings and unknown generations. */
+export declare function isRc2SessionFile(name: string, compression?: string): boolean;
 export declare const REVIEWED_PLACEMENT: {
     readonly controllerOwner: "7c5074f7b7c455ec7c0903f43cbb37381190b7bd554bccbff74296a3e329a6e7";
     readonly candidateMatches: "b5d795301ea6097279d6823691924c40bb491efc042237708199a60da268a375";
@@ -49,6 +51,7 @@ export interface MoveHandle extends Handle {
     append(events: readonly WorkingDirectoryChange[]): Promise<void>;
 }
 export interface Persistence {
+    readonly compression?: string;
     root: string;
     tracker: {
         claimWrite(id: string): void;
@@ -154,17 +157,20 @@ export interface Agents {
 export declare function refuse(reason: string): never;
 export declare function missing(error: unknown): boolean;
 export declare const digest: (value: string) => string;
+/** Resolve an existing idle API owner without detaching a foreign Agent or disposing the controller. */
+export declare function controllerHandle(ctx: HostContext, agent: Agent): AgentHandle | undefined;
 /** Do not advertise the known 0.1.0 controller while the safe adapter is absent. */
 export declare function hasLegacyDeletion(controller: object): boolean;
 export declare function admitLifecycleHost(ctx: HostContext): {
     legacy: boolean;
+    rc2: boolean;
     persistence: Persistence;
     workspace: Workspace;
     query: Query;
     cache: Cache | undefined;
     agents: Agents;
 };
-export declare function supportsBundledMovement(ctx: HostContext): Promise<boolean>;
+export declare function supportsBundledMovement(ctx: HostContext, rc2?: boolean): Promise<boolean>;
 /** Preserve the caller's traced `this`; never bind registry methods to our scope. */
 export declare function patchLifecycleMethod<T extends object, K extends keyof T>(target: T, key: K, wrap: (original: (...args: never[]) => unknown) => (...args: never[]) => unknown, reviewedWrapper?: string): () => void;
 export {};

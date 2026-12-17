@@ -1,8 +1,13 @@
 {
   "package": "@missher/dsh-session-bridge",
-  "packageVersion": "1.2.1",
-  "candidateStatus": "1.2.1 protects scratch workspaces against membership changes and repeated confirmations, and filters host prompts before counting session_read turns. Permanent session deletion and cross-workspace moves remain unavailable on official DSH 0.3.0-rc.1 and 0.3.0-rc.2.",
-  "hardHostVersionGate": false,
+  "packageVersion": "1.2.2",
+  "candidateStatus": "1.2.2 supports DSH 0.3.0-rc.3 and 0.3.0-rc.2. Permanent deletion requires the verified JSONL services. Cross-workspace moves are disabled on both.",
+  "change": "Update the session menu and scratch picker. Guard permanent deletion with service identity, writer ownership, activity checks, lineage checks and durable cleanup.",
+  "webValidation": {
+    "hosts": ["0.3.0-rc.2", "0.3.0-rc.3"],
+    "scope": "Isolated Intel macOS DSH Web profiles with synthetic sessions and a local scripted model. Read live and stored history, cancel and confirm deletion, protect active sessions and parents, and reopen after interrupted cleanup.",
+    "limits": "No live account, paid model or other platform. If scratch workspace membership changes, preview again before retrying cleanup."
+  },
   "change": "Separate configuration, delivery, scratch, lifecycle transactions, and client composition. Retain writer, lineage, journal and index safeguards. Accept the reviewed rc.5 Host implementation.",
   "sessionWait": {
     "host": "DSH 0.2.2-rc.5, isolated Web profile on Intel macOS with Output Renderer and a deterministic test adapter.",

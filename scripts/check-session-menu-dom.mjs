@@ -1,4 +1,5 @@
 /** Render shipped session menus, confirmation and scratch picker with real React/primitives in JSDOM. */
+import { existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -25,12 +26,13 @@ Object.defineProperty(dom.window.navigator, 'clipboard', { value: { writeText: a
 let root
 const cleanup = []
 try {
-  const primitiveDir = join(checkout, 'packages/client/ui-primitives/src')
+  const source = join(checkout, 'packages/client/ui-primitives/src')
+  const primitiveDir = existsSync(join(source, 'client/Menu.tsx')) ? join(source, 'client') : source
   const entry = join(temporary, 'primitives.mjs')
   await writeFile(entry, ['Menu:Menu', 'MenuItemButton:Menu', 'Modal:Modal', 'Button:Button', 'Toast:Toast'].map(item => {
     const [name, file] = item.split(':')
     return `export { ${name} } from ${JSON.stringify(join(primitiveDir, file + '.tsx'))};`
-  }).join('\n') + `\nexport { IconCopyOutlineRegular, IconFolderCloseRegular, IconLinkOutlineRegular, IconPlusOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconPinOutlineRegular, IconEditOutlineRegular, IconBranchOutlineRegular, IconArchiveOutlineRegular } from ${JSON.stringify(join(primitiveDir, 'icons/index.tsx'))};\n`)
+  }).join('\n') + `\nexport { IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconCopyOutlineRegular, IconFolderCloseRegular, IconLinkOutlineRegular, IconPlusOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconPinOutlineRegular, IconMailUnreadOutlineRegular, IconEditOutlineRegular, IconBranchOutlineRegular, IconArchiveOutlineRegular } from ${JSON.stringify(join(primitiveDir, 'icons/index.tsx'))};\n`)
   const output = await build({ entryPoints: [entry], outfile: join(temporary, 'primitives.cjs'), bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic',
     external: ['react', 'react-dom', 'react/jsx-runtime'], loader: { '.css': 'empty' }, logLevel: 'silent' })
   const primitiveModule = { exports: {} }
@@ -245,7 +247,7 @@ try {
   let creations = 0
   let pickerLookups = 0
   const scratchLabel = 'Outside a workspace'
-  const rowLabels = () => [...document.querySelectorAll('[role=menuitem]')].map(node => node.textContent)
+  const rowLabels = () => [...document.querySelectorAll('.dsh-sbp-group button')].map(node => node.textContent)
   async function picker(key, items, scratchId, selectedId, failure) {
     let nextFailure = failure
     const props = {
@@ -265,8 +267,11 @@ try {
   }
   await picker('existing', [{ workspaceId: 'scratch-existing', title: '不在工作区' }], 'scratch-existing', 'scratch-existing')
   assert.deepEqual(rowLabels(), ['Add workspace…', '不在工作区'], 'existing identity is the last choice, without a duplicate')
-  assert.equal(button('Add workspace…').closest('[role=presentation]'), button('不在工作区').closest('[role=presentation]'), 'scratch scrolls in the same menu list')
-  assert.equal(button('不在工作区').closest('[role=menu]').querySelectorAll('[role=presentation]').length, 1, 'there is no separate footer')
+  const group = button('不在工作区').closest('nav')
+  assert.ok(group)
+  assert.equal(button('Add workspace…').closest('nav'), group, 'creation actions stay together')
+  assert.equal(group.closest('[role=dialog]').querySelectorAll('nav').length, 1, 'there is no separate footer')
+  assert.equal(group.querySelector('[aria-current=true]'), button('不在工作区'))
   assert.equal(creations, 0, 'opening the picker is read-only')
   await act(async () => button('不在工作区').click())
   assert.equal(picks.at(-1), 'scratch-existing', 'selection uses the existing identity')
@@ -283,7 +288,7 @@ try {
   assert.equal(picks.at(-1), 'new-scratch')
   assert.equal(scratchTitles.at(-1), scratchLabel, 'the scratch action and the selected workspace use the same name')
   await picker('lookup-error', [{ workspaceId: 'ordinary', title: 'Real project' }], null, undefined, new Error('Scratch lookup unavailable'))
-  assert.ok(document.querySelector('[role=dialog]').textContent.includes('Scratch lookup unavailable'))
+  assert.ok(document.querySelector('[role=alert]').textContent.includes('Scratch lookup unavailable'))
   await act(async () => button('Cancel').click())
   assert.deepEqual(rowLabels(), ['Reload workspaces', 'Add workspace…', scratchLabel])
   assert.equal(button(scratchLabel).disabled, true)
@@ -311,11 +316,12 @@ try {
     external: ['react', 'react-dom', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'], logLevel: 'silent' })
   const nativeModule = { exports: {} }
   vm.runInThisContext(`(function(require,module,exports){${nativeBuild.outputFiles[0].text}\n})`)(
-    id => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : requireUi(id), nativeModule, nativeModule.exports)
+    id => ['@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-primitives/client'].includes(id) ? primitives : requireUi(id), nativeModule, nativeModule.exports)
   const { MenuRegistry, menuEntries, registerSessionMenus } = nativeModule.exports
   const registry = new MenuRegistry(message => assert.fail(message ?? 'native menu failed'), 1000)
   cleanup.push(() => registry.dispose())
   const nativeSlots = [], icons = new Map(Object.entries({
+    'workspace.markUnread': primitives.IconMailUnreadOutlineRegular,
     'workspace.pin': primitives.IconPinOutlineRegular, 'workspace.rename': primitives.IconEditOutlineRegular,
     'workspace.fork': primitives.IconBranchOutlineRegular, 'workspace.copy': primitives.IconCopyOutlineRegular,
     'workspace.archive': primitives.IconArchiveOutlineRegular,
@@ -329,6 +335,7 @@ try {
     contextMenus: registry, get: name => name === 'contextMenus' ? registry : undefined,
     uiWorkspace: {}, sessions: { list: observable({ byId: sessionsRow }) },
     workspaces: { list: observable({ ...workspacesList.getSnapshot(), pinnedSessionIds: [], archivedSessionIds: [] }) },
+    uiSession: { sessionStatus: { ...observable(new Map()), readingReady: observable(true) } },
     remoteAccess: { source: () => observable(true) },
     slots: { inject(_slot, register) { register() }, register(options, component) {
       nativeSlots.push({ options, component }); if (options.name === 'contextMenu.icon') icons.set(options.key, component)
@@ -358,7 +365,7 @@ try {
   }
   await act(async () => { await occurrence.ready; root.render(React.createElement(NativeView)) })
   const nativeRows = [...document.querySelectorAll('[role=menuitem]')]
-  assert.deepEqual(nativeRows.map(row => row.textContent), ['menu.pinSession', 'rename', 'menu.fork', 'menu.sessionId',
+  assert.deepEqual(nativeRows.map(row => row.textContent), ['menu.pinSession', 'rename', ...(existsSync(join(source, 'client/Menu.tsx')) ? ['menu.markUnread'] : []), 'menu.fork', 'menu.sessionId',
     'Copy working directory', 'Copy /bridge reference', 'menu.archiveSession', 'Delete session…'])
   assert(nativeRows.every(row => row.querySelector('svg')), 'all native and plugin actions render an icon')
   assert.equal(document.querySelectorAll('[role=separator]').length, 3, 'common, information, archive and deletion are separated')

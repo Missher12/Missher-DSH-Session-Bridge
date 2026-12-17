@@ -4,7 +4,9 @@ export interface SessionDeletion {
     deleteSession(id: string): Promise<void>;
 }
 /** Install for a reviewed composition, including the old lifecycle decorator. */
-export declare function registerSessionDeletion(ctx: HostContext): () => JsonlDeletion | undefined;
+export declare function registerSessionDeletion(ctx: HostContext): (() => JsonlDeletion | undefined) & {
+    ready: () => Promise<void> | undefined;
+};
 /** One reviewed service instance; exported for genuine Host integration checks. */
 export declare class JsonlDeletion implements SessionDeletion {
     private readonly ctx;
@@ -14,6 +16,7 @@ export declare class JsonlDeletion implements SessionDeletion {
     private readonly cache;
     private readonly agents;
     private readonly legacy;
+    private readonly rc2;
     private leaseClass?;
     private journal;
     private movement?;
@@ -31,6 +34,7 @@ export declare class JsonlDeletion implements SessionDeletion {
     get canMove(): boolean;
     moveSession(id: string, target: string): Promise<void>;
     private mutate;
+    private assertNoActivity;
     /** Refuse queued or background work before releasing the API controller's writer. */
     private releaseIdle;
     dispose(): Promise<void>;

@@ -13,7 +13,19 @@ export function createSidebarActions(ctx: ClientContextLike) {
   const refreshSessions = (): void => {
     try { ctx.sessions.refresh?.() } catch { /* refresh is best-effort */ }
   }
-  const deleteActions = createSessionDeleteActions(fetch, refreshSessions)
+  const deleteActions = createSessionDeleteActions(fetch, sessionId => {
+    // rc.2 retains the main view even after a Session disappears from the list.
+    // Follow its archive behavior only if both live references still match.
+    const navigation = ctx.uiWorkspace as {
+      mainReference?: { sessionId: string }
+      selection?: { getSnapshot(): { sessionId?: string } }
+      clearMain?(): void
+    }
+    try {
+      if (navigation.mainReference?.sessionId === sessionId
+        && navigation.selection?.getSnapshot().sessionId === sessionId) navigation.clearMain?.()
+    } finally { refreshSessions() }
+  })
   const moveActions = createSessionMoveActions(fetch, refreshSessions)
   ctx.effect(() => installSessionDrag(moveActions, ctx.workspaces.list), 'session-bridge: workspace drag move')
   ctx.effect(() => () => { deleteActions.dispose(); moveActions.dispose() }, 'session-bridge: deletion and drag move')

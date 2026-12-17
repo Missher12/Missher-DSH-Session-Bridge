@@ -5,12 +5,12 @@ import type { RefObject } from 'react'
 const PANEL_MARGIN = 12
 
 /** Vertical gap between the control and its panel. */
-const PANEL_GAP = 6
+const PANEL_GAP = 8
 
 /** Design width of the panel; narrowed on a narrow viewport, never widened. */
 const PANEL_WIDTH = 384
 
-/** Panel height budget; internal rows scroll past this. */
+/** Panel height budget for the anchored compatibility view. */
 const PANEL_MAX_HEIGHT = 420
 
 /**

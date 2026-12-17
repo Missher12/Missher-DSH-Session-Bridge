@@ -26,7 +26,7 @@ interface DeleteState {
  * @param send - fetch-compatible transport.
  * @param onDeleted - optional refresh hook run after the Host confirms deletion.
  */
-export function createSessionDeleteActions(send: typeof fetch = fetch, onDeleted?: () => void) {
+export function createSessionDeleteActions(send: typeof fetch = fetch, onDeleted?: (sessionId: string) => void) {
   const { getSnapshot, subscribe, publish, dispose, isDisposed } = createActionState<DeleteState | null>(null)
   return {
     getSnapshot,
@@ -72,7 +72,7 @@ export function createSessionDeleteActions(send: typeof fetch = fetch, onDeleted
         }
         publish({ sessionId, pending: false, done: true })
         if (!isDisposed()) {
-          try { onDeleted?.() } catch { /* a refresh failure must not undo a committed deletion */ }
+          try { onDeleted?.(sessionId) } catch { /* a refresh failure must not undo a committed deletion */ }
         }
       } catch {
         // The Host may have accepted the request before the reply was lost.
@@ -108,7 +108,7 @@ export function SessionDeleteMenuItem({ sessionId, sessions, deleteActions, useM
       : status === 'error' ? 'delete.checkFailed' : 'delete.checking'
   const blocked = running || !supported
   return <>
-    <MenuItemButton icon={<IconTrashOutlineRegular />} danger separatorBefore disabled={blocked} onSelect={() => {
+    <MenuItemButton icon={<IconTrashOutlineRegular size={16} className="dsh-sb-actionIcon" />} danger separatorBefore disabled={blocked} onSelect={() => {
       setMenuOpen(false)
       deleteActions.request(sessionId)
     }}>{tr('delete.action')}</MenuItemButton>
@@ -127,7 +127,7 @@ export function SessionDeleteDialog({ deleteActions, t }: { deleteActions: Delet
   if (state.error !== undefined) {
     return <Toast key="error" text={tr(state.error)} holdMs={8000} onDone={deleteActions.dismiss} />
   }
-  return <Modal open title={tr('delete.title')} closeLabel={tr('panel.close')}
+  return <Modal open backdropBlur={false} className="dsh-sbp-notice" title={tr('delete.title')} closeLabel={tr('panel.close')}
     description={tr('delete.description')} onClose={deleteActions.dismiss}
     footer={<>
       <Button variant="outline" data-modal-autofocus onClick={deleteActions.dismiss}>{tr('picker.cancel')}</Button>

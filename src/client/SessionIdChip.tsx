@@ -84,7 +84,7 @@ interface RowProps {
 /** Icon: the two-sheet copy glyph used by the copy affordances. */
 function CopyIcon(): ReactNode {
   return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="5.75" y="5.75" width="8.5" height="8.5" rx="2" stroke="currentColor" strokeWidth="1.4" />
       <path d="M10.25 3.75A2 2 0 0 0 8.25 1.75h-4.5a2 2 0 0 0-2 2v4.5a2 2 0 0 0 2 2"
         stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
@@ -95,7 +95,7 @@ function CopyIcon(): ReactNode {
 /** Icon: the confirmation check shown in place of the copy glyph. */
 function CheckIcon(): ReactNode {
   return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" strokeWidth="1.8"
         strokeLinecap="round" strokeLinejoin="round" />
     </svg>
@@ -105,7 +105,7 @@ function CheckIcon(): ReactNode {
 /** Icon: the caret that opens the identity panel. */
 function CaretIcon({ open }: { readonly open: boolean }): ReactNode {
   return (
-    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"
       className={open ? 'dsh-sbc-caretGlyph dsh-sbc-caretOpen' : 'dsh-sbc-caretGlyph'}>
       <path d="M4 6.5 8 10.5 12 6.5" stroke="currentColor" strokeWidth="1.6"
         strokeLinecap="round" strokeLinejoin="round" />

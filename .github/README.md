@@ -4,13 +4,15 @@
 
 </div>
 
-**已支持最新版 DSH（0.3.0-rc.2）**。截至 2026 年 12 月 15 日，[该宿主版本](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) 为预发布版。会话桥接 1.2.1 已在 macOS（Intel）的隔离 Web 环境中实测热更新、会话读取和跨会话投递。该宿主暂不支持永久删除会话和跨工作区移动。
+**已支持最新版 DSH 0.3.0-rc.3**，同时支持 0.3.0-rc.2。Session Bridge 1.2.2 在这两个版本的已验证 JSONL 环境中支持永久删除空闲会话，跨工作区拖动仍不可用。
+
+在 Intel Mac 的隔离 DSH Web 宿主中使用临时会话核验。模型回复由本地测试程序生成。其他存储实现、平台或后续宿主版本需要单独验证。
 
 > **临时工作区清理提醒**
 >
 > 若预览或清理期间有新会话加入，请停止确认，重新运行 `/scratch-clean` 预览并核对清单。连续执行 `/scratch-clean yes` 可能把该工作区从侧栏移除，磁盘上的目录和文件仍会保留。使用确认码执行的文件删除操作则不可撤销。
 
-[下载会话桥接 1.2.1 和校验文件](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.1)。下方 1.1.0 徽章和安装链接保留作历史参考。
+[下载会话桥接 1.2.2 和校验文件](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.2)。
 
 <div align="center">
 
@@ -19,7 +21,7 @@
 <p>找到会话、传递消息，并让临时工作区各归其位。</p>
 
 <p>
-  <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.1.0%2Bfix.2"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.1.0-4D6BFE?style=flat-square" alt="版本: 1.1.0"></a>
+  <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.2"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.2.2-4D6BFE?style=flat-square" alt="版本: 1.2.2"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%B8%AD%E6%96%87-4D6BFE?style=flat-square" alt="文档: 中文"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-6B7280?style=flat-square" alt="许可: MIT"></a>
 </p>
@@ -31,7 +33,7 @@
 ---
 
 <!-- current-source -->
-当前开发源码 **1.1.0** · [分支 `main`](https://github.com/Missher12/Missher-DSH-Session-Bridge/tree/main)。安装包见对应的 Release。
+当前开发源码 **1.2.2** · [分支 `main`](https://github.com/Missher12/Missher-DSH-Session-Bridge/tree/main)。安装包见对应的 Release。
 <!-- /current-source -->
 
 ## 功能一览
@@ -45,7 +47,7 @@
 
 ## 快速开始
 
-1. 下载 [1.1.0 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.1.0%2Bfix.2/missher-dsh-session-bridge-1.1.0.tgz)。
+1. 下载 [1.2.2 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.2/missher-dsh-session-bridge-1.2.2.tgz)。
 2. 在 DSH **插件 → 添加插件** 中选择下载的文件，安装并启用；按宿主提示重新加载或正常重启。
 3. 在侧栏会话的三点菜单中复制 ID；在聊天中使用 `/sessions` 或 `/bridge`。
 
@@ -99,7 +101,7 @@
 ## 使用前了解
 
 - 跨会话投递会向目标发送真实消息，目标模型可能继续执行并产生费用。
-- 永久删除不可撤销；缺少宿主原子接口时，相关操作会禁用并说明原因。
+- 永久删除不可撤销。未识别的存储实现会禁用插件内置的删除功能。
 
 <!-- readme-expansion -->
 ## 使用场景
@@ -122,7 +124,7 @@
 <details>
 <summary>为什么移动或删除入口不可用？</summary>
 
-这些操作依赖宿主的生命周期接口。缺少能力时插件会降级或禁用入口，不绕过宿主直接删除私人日志；相关宿主补丁与普通插件包分开交付。
+要永久删除普通或已归档会话，请从侧栏会话菜单选择“删除会话…”，核对会话 ID 后确认。**聊天记录无法恢复，工作区文件保留。** 运行中、排队中、被其他组件占用或仍有派生会话时，插件会拒绝删除。删除当前会话后会返回起始页。DSH 0.3.0-rc.1 不在此次删除适配范围内。
 
 </details>
 

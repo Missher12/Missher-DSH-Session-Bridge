@@ -4,6 +4,7 @@ import { hasLegacyDeletion } from './session-deletion.ts'
 import type { SessionDeletion } from './session-deletion.ts'
 import { SESSION_DELETE_PATH, deletionSessionId } from './session-delete-wire.ts'
 
+type DeletionProvider = (() => SessionDeletion | undefined) & { ready?: () => Promise<void> | undefined }
 type DeleteBackend = 'host-session' | 'host-archived' | 'bridge-jsonl'
 
 function deleteBackend(controller: SessionControllerLike, companion?: SessionDeletion): DeleteBackend | undefined {
@@ -15,13 +16,15 @@ function deleteBackend(controller: SessionControllerLike, companion?: SessionDel
 }
 
 /** Use an admitted transaction to permanently delete the addressed session. */
-export function registerSessionDeleteRoute(ctx: HostContext, fallback: () => SessionDeletion | undefined = () => undefined): void {
+export function registerSessionDeleteRoute(ctx: HostContext, fallback: DeletionProvider = () => undefined): void {
   ctx.inject(['connection', 'sessionController'], scope => {
     const controller = scope.get('sessionController') as SessionControllerLike
     registerSessionActionRoute(scope, {
       kind: 'delete',
       path: SESSION_DELETE_PATH,
       ownedReason: 'owned',
+      // A startup recovery may still be in progress on the first menu open.
+      ready: fallback.ready,
       capability: () => deleteBackend(controller, fallback()),
       parse: payload => ({ sessionId: deletionSessionId(payload) }),
       operation: ({ sessionId }) => {

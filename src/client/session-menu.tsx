@@ -16,7 +16,7 @@ export interface SessionListReader {
     getSnapshot(): {
       readonly byId: Readonly<Record<string, {
         readonly cwd?: string
-        readonly projectionValues?: { readonly workingDirectory?: string }
+        readonly projectionValues?: { readonly workingDirectory?: string | null }
         readonly running?: boolean
       } | undefined>>
     }
@@ -29,7 +29,7 @@ export interface SessionListReader {
 export interface SessionProjectionReader {
   projections?(request: { sessionId: string }, signal: AbortSignal): Promise<{
     readonly ok: boolean
-    readonly value?: { readonly kind: string; readonly values: { readonly workingDirectory?: string } } | null
+    readonly value?: { readonly kind: string; readonly values: { readonly workingDirectory?: string | null } } | null
   }>
 }
 
@@ -100,7 +100,7 @@ export function SessionCopyMenuItem({ sessionId, kind, copyReference, useMenuOpe
   const key = ({ id: 'chip.copy', cwd: 'menu.copyCwd', bridge: 'menu.copyBridge' } as const)[kind]
   const Icon = { id: IconCopyOutlineRegular, cwd: IconFolderCloseRegular, bridge: IconLinkOutlineRegular }[kind]
   return (
-    <MenuItemButton icon={<Icon />} onSelect={() => {
+    <MenuItemButton icon={<Icon size={16} className="dsh-sb-actionIcon" />} onSelect={() => {
       // Start within the click's clipboard activation before dismissing the menu.
       void copyReference(kind, sessionId)
       setMenuOpen(false)

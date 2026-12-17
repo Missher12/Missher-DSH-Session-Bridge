@@ -23,6 +23,7 @@ export declare class LifecycleJournal {
     static open(root: string): Promise<LifecycleJournal>;
     private readDeletion;
     deletion(id: string): Promise<DeletionRecord | undefined>;
+    deletionFilter(): Promise<((id: string) => boolean) | undefined>;
     deletions(): AsyncIterable<DeletionRecord>;
     writeDeletion(record: DeletionRecord): Promise<void>;
     openMoves(): AsyncIterable<MoveRecord>;

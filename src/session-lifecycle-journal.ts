@@ -77,6 +77,12 @@ export class LifecycleJournal {
     catch (error) { if (missing(error)) return undefined; throw error }
   }
 
+  // One directory snapshot per catalog read, independent of session count.
+  async deletionFilter(): Promise<((id: string) => boolean) | undefined> {
+    const records = new Set((await readdir(this.records)).filter(name => RECORD_NAME.test(name)))
+    if (records.size) return id => records.has(recordName(id))
+  }
+
   async *deletions(): AsyncIterable<DeletionRecord> {
     for (const name of await readdir(this.records)) {
       if (RECORD_NAME.test(name)) yield await this.readDeletion(name)

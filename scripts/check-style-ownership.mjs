@@ -71,7 +71,7 @@ async function scenario(source, owned) {
   let registration
   const sandbox = vm.createContext({
     window: { __ModuleLoader__: { load: value => { registration = value } } },
-    document, fetch, URL, console, setTimeout, clearTimeout, queueMicrotask,
+    document, structuredClone, fetch, URL, console, setTimeout, clearTimeout, queueMicrotask,
   })
   vm.runInContext(modulesSource, sandbox)
   const bootstrap = registration.factory(() => { throw new Error('bootstrap must be self-contained') })
@@ -82,10 +82,10 @@ async function scenario(source, owned) {
     id: '@deepseek-ai/dsh-client-modules', exports: bootstrap,
   }, {
     boot: graph(),
-    staticModules: {
+    staticModules: Object.entries({
       react: reactRequire('react'), 'react/jsx-runtime': reactRequire('react/jsx-runtime'),
       '@deepseek-ai/dsh-client-ui-primitives': {},
-    },
+    }).map(([id, value]) => ({ id, factory: () => value })),
     async loadBundle(url) {
       const id = url.split('??')[1].split('/client.js')[0]
       assert.ok(id === BRIDGE || id === PEER)
@@ -118,8 +118,16 @@ async function scenario(source, owned) {
     const sheet = document.getElementById(STYLE)
     assert.ok(sheet)
     const panel = document.querySelector('.dsh-sbc-panel')
-    // Panel positioning is inline. Padding comes from this stylesheet.
-    assert.equal(dom.window.getComputedStyle(panel).paddingTop, '14px')
+    // JSDOM does not expand var() in the padding shorthand. Check both
+    // the active sheet's actual declaration and the panel's computed token.
+    const padding = () => {
+      const rule = [...sheet.sheet?.cssRules ?? []].find(rule => rule.selectorText === '.dsh-sbc-panel')
+      const computed = dom.window.getComputedStyle(panel)
+      if (!rule) return computed.paddingTop
+      assert.equal(rule.style.padding, 'var(--sp-16)')
+      return computed.getPropertyValue('--sp-16').trim()
+    }
+    assert.equal(padding(), '16px')
     await modules.entries.sync(graph(BRIDGE, PEER))
     assertHealthy()
     const observedOwner = sheet.dataset.plugin ?? null
@@ -136,8 +144,8 @@ async function scenario(source, owned) {
         assert.equal(survives, owned)
       }
     }
-    const paddingAfter = dom.window.getComputedStyle(panel).paddingTop
-    if (owned) assert.equal(paddingAfter, '14px')
+    const paddingAfter = padding()
+    if (owned) assert.equal(paddingAfter, '16px')
     await modules.entries.reload(BRIDGE, 'r2')
     assert.equal(document.querySelectorAll(`#${STYLE}`).length, 1)
     const peerSheet = document.getElementById(PEER)

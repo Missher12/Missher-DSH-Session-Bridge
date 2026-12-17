@@ -150,3 +150,65 @@ it('never falls back to the known unsafe lifecycle 0.1.0 while its companion is 
   assert.equal((await remove()).status, 501)
   assert.equal(unsafeCalls, 0)
 })
+
+it('waits for deletion recovery on the first menu probe without starting a deletion', async () => {
+  let route
+  let available
+  const init = Promise.withResolvers()
+  const ctx = {
+    inject(names, callback) { callback(this) },
+    get: key => key === 'sessionController' ? {} : {
+      fetch: { register(value) { route = value; return async () => {} } },
+    },
+    effect(start) { start() },
+  }
+  registerSessionDeleteRoute(ctx, Object.assign(() => available, { ready: () => init.promise }))
+  const probe = route.fetch(new Request('http://localhost' + route.path))
+  await Promise.resolve()
+  available = { deleteSession: () => assert.fail('capability checks must be read-only') }
+  init.resolve()
+  assert.deepEqual(await (await probe).json(), { supported: true, backend: 'bridge-jsonl' })
+})
+
+it('keeps unknown persistence implementations outside the permanent deletion adapter', async () => {
+  const { JsonlDeletion } = await import('../lib/session-deletion.js')
+  const ctx = { get: () => ({}) }
+  assert.throws(() => new JsonlDeletion(ctx), /session\/delete-unsupported/)
+})
+
+it('recognizes only the 0.3.0-rc.2 log generations and temporary files in the configured encoding', async () => {
+  const { isRc2SessionFile } = await import('../lib/session-lifecycle-host.js')
+  for (const [compression, suffix] of [['none', ''], ['zstd', '.zstd']]) {
+    for (const generation of ['', '.v1', '.v2', '.v3', '.v4']) {
+      assert(isRc2SessionFile('session' + generation + '.jsonl' + suffix, compression))
+    }
+    assert(isRc2SessionFile('session.migration.0123456789abcdef.jsonl' + suffix + '.tmp', compression))
+    assert(isRc2SessionFile('session.v4.jsonl' + suffix + '.0123456789ab.tmp', compression))
+    for (const name of ['session.v0', 'session.v04', 'session.v5', 'backup']) {
+      assert(!isRc2SessionFile(name + '.jsonl' + suffix, compression))
+    }
+    assert(!isRc2SessionFile('session.jsonl' + (suffix ? '' : '.zstd'), compression))
+    assert(!isRc2SessionFile('session.migration.unknown.jsonl' + suffix + '.tmp', compression))
+  }
+  assert(!isRc2SessionFile('session.jsonl', undefined))
+})
+
+it('admits only the reviewed 0.3 JSONL versions for deletion and keeps movement off', async t => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { supportsBundledMovement } = await import('../lib/session-lifecycle-host.js')
+  const folder = await mkdtemp(join(tmpdir(), 'bridge-compat-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const installAnchor = join(folder, 'package.json')
+  const ctx = { get: key => key === 'profileContext' ? { installAnchor } : undefined }
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.3']) {
+    await writeFile(installAnchor, JSON.stringify({ version }))
+    assert.equal(await supportsBundledMovement(ctx, true), false)
+    await assert.rejects(supportsBundledMovement(ctx, false), /session\/delete-unsupported/)
+  }
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.30', '0.3.0-rc.4', '0.3.0', '0.2.2-rc.5']) {
+    await writeFile(installAnchor, JSON.stringify({ version }))
+    await assert.rejects(supportsBundledMovement(ctx, true), /session\/delete-unsupported/)
+  }
+})

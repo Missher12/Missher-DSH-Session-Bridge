@@ -14,6 +14,8 @@ const local = path => JSON.stringify(resolve(root, path))
 try {
   const filename = join(directory, 'contracts.mts')
   await writeFile(filename, `
+// The working directory contributes its nullable field by declaration merging.
+import type {} from ${from('packages/session/working-directory/lib/types/types.d.ts')};
 import type { HostConnectionHandle } from ${from('packages/client/connection/lib/types/index.d.ts')};
 import type { IWorkspaces } from ${from('packages/api/workspace-controller/lib/types/client/index.d.ts')};
 import type { ISessions } from ${from('packages/api/session-controller/lib/types/client/index.d.ts')};

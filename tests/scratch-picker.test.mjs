@@ -22,8 +22,7 @@ if (!skip) {
     bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic',
     external: ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'] })
   const primitives = {
-    Menu: ({ open, items, onSelect }) => open && React.createElement('nav', {}, items.map(item =>
-      React.createElement('button', { key: item.id, 'data-id': item.id, disabled: item.disabled, onClick: () => onSelect(item.id) }, item.label))),
+    IconChevronLeftOutlineRegular: () => null, IconCheckOutlineRegular: () => null,
     Modal: ({ open, children, footer }) => open && React.createElement('dialog', { open: true }, children, footer),
     Button: ({ children, ...props }) => React.createElement('button', props, children),
     IconFolderCloseRegular: () => null, IconPlusOutlineRegular: () => null, IconSparkleRegular: () => null,
@@ -78,7 +77,7 @@ it('a failed lookup keeps a fixed disabled action and offers a retry without gue
     assert.equal(f.ids().includes('scratch'), false)
     const retry = f.rows().find(row => row.dataset.id === '::scratch-retry')
     assert.ok(retry)
-    await React.act(async () => document.querySelector('dialog button').click())
+    await React.act(async () => document.querySelector('[role=alert]').closest('dialog').querySelector('button').click())
     await React.act(async () => retry.click())
     await React.act(async () => f.requests[1].resolve('scratch'))
     assert.deepEqual(f.ids(), ['project', '::add-workspace', 'scratch'])
@@ -98,5 +97,52 @@ it('a refresh failure preserves the known scratch identity and its last-row plac
     assert.deepEqual(f.ids().slice(-2), ['::add-workspace', 'scratch'])
     assert.equal(f.ids().filter(id => id === 'scratch').length, 1)
     assert.equal(f.rows().at(-1).disabled, false)
+  } finally { await f.close() }
+})
+
+
+it('pages a long list, filters without hiding creation actions, and restores trigger semantics on unload', { skip }, async () => {
+  const items = Array.from({ length: 14 }, (_, i) => ({ workspaceId: 'w' + i, title: 'Workspace ' + i }))
+  const f = await fixture(items)
+  try {
+    const anchor = document.createElement('button')
+    anchor.setAttribute('aria-haspopup', 'menu')
+    document.body.appendChild(anchor)
+    f.props.anchorRef = { current: anchor }
+    f.props.selectedId = 'w12'
+    await f.render()
+    await React.act(async () => f.requests[0].resolve(null))
+    assert.equal(anchor.getAttribute('aria-haspopup'), 'dialog')
+    assert.equal(document.querySelector('[aria-current=true]').dataset.id, 'w12')
+    assert.deepEqual(f.ids(), ['w10', 'w11', 'w12', 'w13', '::add-workspace', '::scratch-session'])
+    assert.equal(document.querySelector('select, [role=menu], [role=combobox], details'), null)
+    const button = name => [...document.querySelectorAll('button')].find(b => b.textContent === name)
+    await React.act(async () => button('Previous page').click())
+    assert.equal(f.ids()[0], 'w5')
+    const input = document.querySelector('input')
+    const type = async value => React.act(async () => {
+      const { HTMLInputElement, Event } = window
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await type('nothing')
+    assert.deepEqual(f.ids(), ['::add-workspace', '::scratch-session'])
+    await type('WORKSPACE 11')
+    assert.deepEqual(f.ids(), ['w11', '::add-workspace', '::scratch-session'])
+    f.rows()[0].focus()
+    f.rows()[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    assert.equal(document.activeElement, f.rows().at(-1))
+    await React.act(async () => f.rows()[0].click())
+    assert.deepEqual(f.picks, ['w11'])
+    assert.equal(f.creations, 0)
+    f.props.open = false
+    await f.render()
+    f.props.open = true
+    await f.render()
+    await React.act(async () => f.requests[1].resolve(null))
+    assert.equal(document.querySelector('input').value, '')
+    f.props.anchorRef = undefined
+    await f.render()
+    assert.equal(anchor.getAttribute('aria-haspopup'), 'menu')
   } finally { await f.close() }
 })

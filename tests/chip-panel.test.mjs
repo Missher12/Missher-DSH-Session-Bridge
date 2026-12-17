@@ -272,7 +272,9 @@ function createStage({ clippingWidth = 600, layout = layoutModel(), displayConte
     /** Flush React work, then the animation frame the re-measure is scheduled on. */
     async flush() {
       await toolchain.React.act(async () => {})
-      await new Promise(resolve => window.requestAnimationFrame(() => { resolve() }))
+      await toolchain.React.act(async () => {
+        await new Promise(resolve => window.requestAnimationFrame(() => { resolve() }))
+      })
       await toolchain.React.act(async () => {})
     },
     async dispose() {
@@ -444,7 +446,7 @@ it('opens the panel from the caret and closes it on Escape with focus returned',
     const focused = []
     chipCell.host.querySelector('.dsh-sbc-caret').focus = () => { focused.push('caret') }
     const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    document.dispatchEvent(escape)
+    await toolchain.React.act(async () => { document.dispatchEvent(escape) })
     await stage.flush()
     assert.equal(chip.getSnapshot().open, false, 'Escape closes the panel')
     assert.equal(escape.defaultPrevented, true)
@@ -470,7 +472,7 @@ it('dismisses the panel on an outside press but keeps it open for a press inside
     chipCell.host.querySelector('.dsh-sbc-chip').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }))
     await stage.flush()
     assert.equal(chip.getSnapshot().open, true, 'a press on the chip keeps it open')
-    document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }))
+    await toolchain.React.act(async () => { document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true })) })
     await stage.flush()
     assert.equal(chip.getSnapshot().open, false, 'a press elsewhere dismisses the panel')
   } finally {
@@ -507,11 +509,11 @@ it('retracts only its own registration when the header control unmounts', { skip
     assert.equal(chip.getSnapshot().sessionId, 'session-second', 'the newest control owns the shared registration')
     const firstAnchor = first.host.querySelector('.dsh-sbc-root')
     // Unmounting the stale control must not clear the current owner.
-    chip.release(firstAnchor)
+    await toolchain.React.act(async () => { chip.release(firstAnchor) })
     assert.equal(chip.getSnapshot().sessionId, 'session-second', 'a foreign anchor is not released')
     // Unmounting the owner does clear it, and closes any open panel with it.
-    chip.setOpen(true)
-    chip.release(second.host.querySelector('.dsh-sbc-root'))
+    await toolchain.React.act(async () => { chip.setOpen(true) })
+    await toolchain.React.act(async () => { chip.release(second.host.querySelector('.dsh-sbc-root')) })
     assert.equal(chip.getSnapshot().sessionId, '', 'the owner retracts its own registration')
     assert.equal(chip.getSnapshot().anchor, null)
     assert.equal(chip.getSnapshot().open, false, 'the panel closes rather than anchoring to a detached node')
