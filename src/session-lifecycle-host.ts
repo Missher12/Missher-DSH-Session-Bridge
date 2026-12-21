@@ -192,7 +192,7 @@ export async function supportsBundledMovement(ctx: HostContext, rc2 = false): Pr
   if (typeof profile?.installAnchor !== 'string') refuse('unsupported')
   const host = JSON.parse(await readFile(profile.installAnchor, 'utf8')) as { version?: string }
   if (rc2) {
-    if (host.version !== '0.3.0-rc.2' && host.version !== '0.3.0-rc.3') refuse('unsupported')
+    if (host.version !== '0.3.0-rc.2' && host.version !== '0.3.0-rc.3' && host.version !== '0.3.0-rc.4') refuse('unsupported')
     return false // Only the deletion contract has been validated on this Host.
   }
   const supportsMove = host.version === '0.2.2-rc.4' || host.version === '0.2.2-rc.5'

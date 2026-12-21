@@ -1,8 +1,9 @@
 {
   "package": "@missher/dsh-session-bridge",
-  "packageVersion": "1.2.2",
-  "candidateStatus": "1.2.2 supports DSH 0.3.0-rc.3 and 0.3.0-rc.2. Permanent deletion requires the verified JSONL services. Cross-workspace moves are disabled on both.",
+  "packageVersion": "1.2.3",
+  "candidateStatus": "1.2.3 supports DSH 0.3.0-rc.2, rc.3 and rc.4. Permanent deletion requires the verified JSONL services. Cross-workspace moves remain disabled on these hosts.",
   "change": "Update the session menu and scratch picker. Guard permanent deletion with service identity, writer ownership, activity checks, lineage checks and durable cleanup.",
+  "deletionCheck": "Run node scripts/check-session-deletion-web.mjs <DSH-runtime-directory> <Bridge.tgz> for the target host before an upgrade. Check the menu after hot reload as well.",
   "webValidation": {
     "hosts": ["0.3.0-rc.2", "0.3.0-rc.3"],
     "scope": "Isolated Intel macOS DSH Web profiles with synthetic sessions and a local scripted model. Read live and stored history, cancel and confirm deletion, protect active sessions and parents, and reopen after interrupted cleanup.",

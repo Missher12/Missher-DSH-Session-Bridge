@@ -202,13 +202,31 @@ it('admits only the reviewed 0.3 JSONL versions for deletion and keeps movement 
   t.after(() => rm(folder, { recursive: true, force: true }))
   const installAnchor = join(folder, 'package.json')
   const ctx = { get: key => key === 'profileContext' ? { installAnchor } : undefined }
-  for (const version of ['0.3.0-rc.2', '0.3.0-rc.3']) {
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']) {
     await writeFile(installAnchor, JSON.stringify({ version }))
     assert.equal(await supportsBundledMovement(ctx, true), false)
     await assert.rejects(supportsBundledMovement(ctx, false), /session\/delete-unsupported/)
   }
-  for (const version of ['0.3.0-rc.1', '0.3.0-rc.30', '0.3.0-rc.4', '0.3.0', '0.2.2-rc.5']) {
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.30', '0.3.0-rc.4-dev', '0.3.0-rc.5', '0.3.0', '0.2.2-rc.5']) {
     await writeFile(installAnchor, JSON.stringify({ version }))
     await assert.rejects(supportsBundledMovement(ctx, true), /session\/delete-unsupported/)
   }
 })
+
+// Catch a Host upgrade that still typechecks but would disable the menu.
+// Full service identity, writer ownership and restart checks run in check-session-deletion-web.
+if (process.env.DSH_SDK_CHECKOUT) {
+  const { join } = await import('node:path')
+  const { existsSync, readFileSync } = await import('node:fs')
+  const installAnchor = join(process.env.DSH_SDK_CHECKOUT, 'apps/cli/package.json')
+  if (existsSync(installAnchor)) {
+    const { name, version } = JSON.parse(readFileSync(installAnchor, 'utf8'))
+    if (name === '@deepseek-ai/dsh' && version.startsWith('0.3.')) {
+      it(`keeps deletion available for the reviewed JSONL services on the target DSH ${version}`, async () => {
+        const { supportsBundledMovement } = await import('../lib/session-lifecycle-host.js')
+        const ctx = { get: key => key === 'profileContext' ? { installAnchor } : undefined }
+        assert.equal(await supportsBundledMovement(ctx, true), false)
+      })
+    }
+  }
+}
