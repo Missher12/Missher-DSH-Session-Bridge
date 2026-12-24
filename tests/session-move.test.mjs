@@ -112,3 +112,55 @@ it('reports an unsupported Host and never moves through a guessed path', async (
   assert.equal(unregistered, true)
   assert.equal((await send({ sessionId: 'one', targetWorkspaceId: 'two', confirmed: true })).status, 409)
 })
+
+it('moves the working root with the host dialect and completes an interrupted attach without duplicating the change', async t => {
+  const { mkdtemp, rm, realpath } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { SessionWorkspaceMoves } = await import('../lib/session-workspace-moves.js')
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'bridge-workspace-')))
+  t.after(() => rm(path, { recursive: true, force: true }))
+  for (const directoryEvent of ['workspace-root/change', 'working-directory/change']) {
+    const members = new Set()
+    let fail = true
+    const target = {
+      id: 'target', path,
+      async attachSession(id) {
+        if (fail) throw new Error('interrupt')
+        members.add(id)
+      },
+    }
+    const previous = directoryEvent === 'workspace-root/change' ? 'working-directory/change' : 'workspace-root/change'
+    const events = [{ type: previous, data: { cwd: path } }]
+    let closed = 0, flushed = 0
+    const moves = new SessionWorkspaceMoves({
+      directoryEvent,
+      workspace: {
+        get: id => id === target.id ? target : undefined,
+        list: () => [target],
+        requireTable: () => ({ get: () => ({ sessionIds: [...members] }) }),
+        enqueueOperation: action => action(),
+      },
+      journal: { writeMove: async () => {} },
+      assertIdle: async () => {},
+      openWriter: async () => ({
+        header: { id: 's', cwd: tmpdir() },
+        read: async () => ({ events }),
+        append: async batch => events.push(...batch),
+        flush: async () => { flushed++ },
+        close: async () => { closed++ },
+      }),
+    })
+    await assert.rejects(moves.complete('s', target.id), /move-cleanup-pending/)
+    assert.equal(moves.isPending('s'), true)
+    fail = false
+    await moves.complete('s', target.id)
+    assert.equal(moves.completedWorkspace('s'), target)
+    assert.equal(events.length, 2)
+    assert.equal(events[1].type, directoryEvent)
+    assert.equal(events[1].seq, 1)
+    assert.equal(events[1].data.cwd, path)
+    assert.equal(flushed, 1)
+    assert.equal(closed, 2)
+  }
+})

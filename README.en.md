@@ -1,6 +1,6 @@
 # Session Bridge
 
-**Supports DSH 0.3.0-rc.2, rc.3 and rc.4.** Version 1.2.3 enables permanent deletion of idle sessions on the verified JSONL setups for these releases. Cross-workspace drag remains unavailable there. Tests use temporary sessions in isolated DSH Web profiles on Intel macOS, with local scripted model replies.
+**Supports DSH 0.3.0-rc.2, rc.3 and rc.4.** Version 1.2.4 enables permanent deletion of idle sessions on the verified JSONL setups for these releases. On the verified rc.4 JSONL setup, drag an idle session to another workspace to keep its ID and history and use the destination directory for subsequent work. This move remains unavailable on rc.2 and rc.3. Tested with temporary sessions in isolated DSH Web and Electron environments on Intel macOS.
 
 ![Session Bridge · 会话桥接（品牌插画）](docs/images/cover-v2.png)
 
@@ -8,7 +8,7 @@
 
 Display and copy complete session IDs, list/read/message other sessions, and create scratch workspaces in DeepSeek Harness.
 
-- `@missher/dsh-session-bridge` **1.2.3** can observe when a session goes idle, needs input, or reaches a wait deadline on hosts with native waiting. Official DSH 0.2.2-rc.5 also supports bundled deletion and workspace drag.
+- `@missher/dsh-session-bridge` **1.2.4** can observe when a session goes idle, needs input, or reaches a wait deadline on hosts with native waiting. Official DSH 0.2.2-rc.5 also supports bundled deletion and workspace drag.
 - Session identity lives in the left sidebar session menu; the header no longer shows an extra ID control.
 - The sidebar menu also copies the full ID, the working directory and the session reference; deletion and workspace drag depend on host capabilities.
 - An independently removable Cordis Bundle; no companion compatibility package is required. This is not an official DeepSeek product.
@@ -35,18 +35,18 @@ The adapter only runs on reviewed implementations. The rc.3 legacy move API rema
 
 Select “Delete session…” for an idle or archived session and verify the ID before confirming. **Deleting chat history is irreversible. Workspace files are preserved.** Sessions with running or queued work, another owner, or child sessions are protected. Deleting the selected conversation returns to the start screen. DSH 0.3.0-rc.1 is outside this deletion adapter’s scope.
 
-Download `missher-dsh-session-bridge-1.2.3.tgz` and `SHA256SUMS` from the [1.2.3 release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.3). Before upgrading from 1.0.12, note that its `/scratch-clean yes` also deletes the directories. Since 1.1.0, `yes` unregisters the workspaces and keeps their files. Use `files` to preview and confirm file deletion separately.
+Download `missher-dsh-session-bridge-1.2.4.tgz` and `SHA256SUMS` from the [1.2.4 release](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.4). Before upgrading from 1.0.12, note that its `/scratch-clean yes` also deletes the directories. Since 1.1.0, `yes` unregisters the workspaces and keeps their files. Use `files` to preview and confirm file deletion separately.
 
 In the download directory, verify with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. The package includes compiled `lib` files and has no install scripts; users do not need a build environment.
 
 **Desktop:** open **Plugins → Add plugin** and select the local tarball or use the pinned URL below. Confirm the version and enabled `session-bridge` component. Reload as requested by the Host, or fully quit and reopen if required. Desktop owns its reserved `desktop` profile; use the application's plugin manager.
 
-Use the [pinned 1.2.3 download](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.3/missher-dsh-session-bridge-1.2.3.tgz).
+Use the [pinned 1.2.4 download](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.4/missher-dsh-session-bridge-1.2.4.tgz).
 
 **Web users with DSH CLI already installed:** install into your Web profile. This command does not modify Desktop's profile.
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.2.3.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-session-bridge-1.2.4.tgz
 ```
 
 Use separate `DSH_HOME` / `DSH_AGENTS_HOME` directories for initial testing. Running multiple instances, including the old `dsh-session-bridge` and the `session-bridge-dev` alias, causes duplicate tool registrations. In-place upgrades preserve configuration and data. Let active turns finish before updating, because a DSH reload invalidates replaced tool registrations in running steps.

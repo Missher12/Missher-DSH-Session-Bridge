@@ -42,6 +42,8 @@ export function isRc2SessionFile(name: string, compression?: string): boolean {
 }
 
 export const REVIEWED_PLACEMENT = {
+  profileOwner: RC2_JSONL.owner,
+  workingDirectory: 'fa1f32c3a197be743b381febe6cbbaff12b2247fa417d640f4fd74e72f8f1ef3',
   controllerOwner: '7c5074f7b7c455ec7c0903f43cbb37381190b7bd554bccbff74296a3e329a6e7',
   candidateMatches: 'b5d795301ea6097279d6823691924c40bb491efc042237708199a60da268a375',
   readSessionHeader: '041207d502053392281e4e21775f42b1458acec9cfe2df00667576b92abd53d3',
@@ -62,7 +64,8 @@ export interface Header { id: string; cwd?: string; parentSession?: string }
 export interface Lease { release(): Promise<void> }
 export interface LeaseClass { acquire(directory: string, id: string, filename: string): Promise<Lease> }
 export interface Handle { flush(): Promise<void>; close(): Promise<void> }
-interface WorkingDirectoryChange { type: 'working-directory/change'; seq: number; time: number; data: { cwd: string } }
+export type DirectoryEvent = 'working-directory/change' | 'workspace-root/change'
+interface WorkingDirectoryChange { type: DirectoryEvent; seq: number; time: number; data: { cwd: string } }
 export interface MoveHandle extends Handle {
   header: Header
   read(): Promise<{ events: readonly { type: string; data?: { cwd?: string } }[] }>
@@ -193,7 +196,11 @@ export async function supportsBundledMovement(ctx: HostContext, rc2 = false): Pr
   const host = JSON.parse(await readFile(profile.installAnchor, 'utf8')) as { version?: string }
   if (rc2) {
     if (host.version !== '0.3.0-rc.2' && host.version !== '0.3.0-rc.3' && host.version !== '0.3.0-rc.4') refuse('unsupported')
-    return false // Only the deletion contract has been validated on this Host.
+    // 0.3 ignores legacy directory events. Require the reviewed projection,
+    // in addition to the exact controller and JSONL services admitted above.
+    const directory = ctx.get('workingDirectory')
+    return host.version === '0.3.0-rc.4' && directory != null
+      && digest(Object.getPrototypeOf(directory)?.constructor?.toString() ?? '') === REVIEWED_PLACEMENT.workingDirectory
   }
   const supportsMove = host.version === '0.2.2-rc.4' || host.version === '0.2.2-rc.5'
   if (!supportsMove && host.version !== '0.2.2-rc.3') refuse('unsupported')

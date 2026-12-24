@@ -1,10 +1,11 @@
 import { lstat, realpath } from 'node:fs/promises'
 import type { HostContext } from './dsh.ts'
 import { digest, patchLifecycleMethod, REVIEWED_PLACEMENT } from './session-lifecycle-host.ts'
-import type { Header, MoveHandle, Workspace, WorkspaceEntity } from './session-lifecycle-host.ts'
+import type { DirectoryEvent, Header, MoveHandle, Workspace, WorkspaceEntity } from './session-lifecycle-host.ts'
 import type { LifecycleJournal, MoveRecord } from './session-lifecycle-journal.ts'
 
 interface MovementServices {
+  readonly directoryEvent: DirectoryEvent
   readonly workspace: Workspace
   readonly journal: LifecycleJournal
   readonly openWriter: (id: string) => Promise<MoveHandle>
@@ -35,8 +36,10 @@ export class SessionWorkspaceMoves {
 
   async initialize(ctx: HostContext): Promise<void> {
     const controller = ctx.get('sessionController') as { agents?: object }
+    const expected = this.deps.directoryEvent === 'workspace-root/change'
+      ? REVIEWED_PLACEMENT.profileOwner : REVIEWED_PLACEMENT.controllerOwner
     if (controller.agents === undefined
-      || digest(Object.getPrototypeOf(controller.agents).constructor.toString()) !== REVIEWED_PLACEMENT.controllerOwner) return
+      || digest(Object.getPrototypeOf(controller.agents).constructor.toString()) !== expected) return
     const { workspace, journal, restoreWith } = this.deps
     for await (const record of journal.openMoves()) {
       // Attach can be durable even when its completion receipt was interrupted.
@@ -84,9 +87,12 @@ export class SessionWorkspaceMoves {
           await this.deps.journal.writeMove(record)
           this.records.set(id, record)
           const { events } = await handle.read()
-          const change = events.findLast(event => event.type === 'working-directory/change')
+          // A move is durable only when the active Host projection can replay it.
+          // On retry an already flushed event must not be appended twice.
+          const type = this.deps.directoryEvent
+          const change = events.findLast(event => event.type === type)
           if ((change?.data?.cwd ?? handle.header.cwd) !== target.path) {
-            await handle.append([{ type: 'working-directory/change', seq: events.length, time: Date.now(), data: { cwd: target.path } }])
+            await handle.append([{ type, seq: events.length, time: Date.now(), data: { cwd: target.path } }])
             await handle.flush()
           }
           const source = this.deps.workspace.list().find(entity => this.deps.workspace.requireTable().get(entity.id)?.sessionIds.includes(id))

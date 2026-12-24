@@ -193,7 +193,7 @@ it('recognizes only the 0.3.0-rc.2 log generations and temporary files in the co
   assert(!isRc2SessionFile('session.jsonl', undefined))
 })
 
-it('admits only the reviewed 0.3 JSONL versions for deletion and keeps movement off', async t => {
+it('admits only the reviewed 0.3 JSONL versions for deletion and refuses moves without the reviewed directory service', async t => {
   const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')

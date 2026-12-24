@@ -95,9 +95,13 @@ export class JsonlDeletion implements SessionDeletion {
       if (supportsMove && !this.legacy && this.ctx.get('workingDirectory') !== undefined) {
         this.movement = new SessionWorkspaceMoves({
           workspace: this.workspace,
+          directoryEvent: this.rc2 ? 'workspace-root/change' : 'working-directory/change',
           journal: this.journal,
           openWriter: id => this.openWriter!(id),
-          assertIdle: id => this.assertStoredIdle(id, 'move'),
+          assertIdle: async id => {
+            await this.assertStoredIdle(id, 'move')
+            if (this.rc2) await this.assertNoActivity(id, 'move')
+          },
           restoreWith: dispose => this.restore.push(dispose),
         })
         await this.movement.initialize(this.ctx)

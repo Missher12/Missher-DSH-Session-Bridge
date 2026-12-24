@@ -2,6 +2,8 @@ import type { HostContext } from './dsh.ts';
 /** The first generation is unnumbered. Reject mixed encodings and unknown generations. */
 export declare function isRc2SessionFile(name: string, compression?: string): boolean;
 export declare const REVIEWED_PLACEMENT: {
+    readonly profileOwner: "48839d32ccab5e3f96f6ea474e0fb6a119e98d24e1aaf313347e11c99139bfb1";
+    readonly workingDirectory: "fa1f32c3a197be743b381febe6cbbaff12b2247fa417d640f4fd74e72f8f1ef3";
     readonly controllerOwner: "7c5074f7b7c455ec7c0903f43cbb37381190b7bd554bccbff74296a3e329a6e7";
     readonly candidateMatches: "b5d795301ea6097279d6823691924c40bb491efc042237708199a60da268a375";
     readonly readSessionHeader: "041207d502053392281e4e21775f42b1458acec9cfe2df00667576b92abd53d3";
@@ -30,8 +32,9 @@ export interface Handle {
     flush(): Promise<void>;
     close(): Promise<void>;
 }
+export type DirectoryEvent = 'working-directory/change' | 'workspace-root/change';
 interface WorkingDirectoryChange {
-    type: 'working-directory/change';
+    type: DirectoryEvent;
     seq: number;
     time: number;
     data: {

@@ -1,7 +1,8 @@
 import type { HostContext } from './dsh.ts';
-import type { MoveHandle, Workspace, WorkspaceEntity } from './session-lifecycle-host.ts';
+import type { DirectoryEvent, MoveHandle, Workspace, WorkspaceEntity } from './session-lifecycle-host.ts';
 import type { LifecycleJournal, MoveRecord } from './session-lifecycle-journal.ts';
 interface MovementServices {
+    readonly directoryEvent: DirectoryEvent;
     readonly workspace: Workspace;
     readonly journal: LifecycleJournal;
     readonly openWriter: (id: string) => Promise<MoveHandle>;
