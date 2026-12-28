@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './workspace-directory.ts'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { WorkspaceRegistryLike } from './dsh.ts'
@@ -34,14 +35,14 @@ export async function findScratchWorkspace(
         throw parentError
       }
       signal.throwIfAborted()
-      const workspace = registry.list().find(item => item.path === join(parent, FIXED_SCRATCH_NAME))
-      return workspace === undefined ? null : { workspaceId: workspace.id, path: workspace.path, title: workspace.title }
+      const workspace = registry.list().find(item => workspaceDirectory(registry, item) === join(parent, FIXED_SCRATCH_NAME))
+      return workspace === undefined ? null : { workspaceId: workspace.id, path: workspaceDirectory(registry, workspace), title: workspace.title }
     }
     throw error
   }
   signal.throwIfAborted()
   const workspace = await registry.resolveByPath(path)
-  return workspace === undefined ? null : { workspaceId: workspace.id, path: workspace.path, title: workspace.title }
+  return workspace === undefined ? null : { workspaceId: workspace.id, path: workspaceDirectory(registry, workspace), title: workspace.title }
 }
 
 /**
@@ -57,5 +58,5 @@ export async function ensureScratchWorkspace(
   const path = await canonicalScratchDirectory(directory)
   signal.throwIfAborted()
   const workspace = await registry.create(path, title)
-  return { workspaceId: workspace.id, path: workspace.path, title: workspace.title }
+  return { workspaceId: workspace.id, path: workspaceDirectory(registry, workspace), title: workspace.title }
 }

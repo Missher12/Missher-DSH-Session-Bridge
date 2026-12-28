@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './workspace-directory.ts'
 import { lstat, realpath } from 'node:fs/promises'
 import type { HostContext } from './dsh.ts'
 import { digest, patchLifecycleMethod, REVIEWED_PLACEMENT } from './session-lifecycle-host.ts'
@@ -5,6 +6,7 @@ import type { DirectoryEvent, Header, MoveHandle, Workspace, WorkspaceEntity } f
 import type { LifecycleJournal, MoveRecord } from './session-lifecycle-journal.ts'
 
 interface MovementServices {
+  readonly explicitMembership?: boolean
   readonly directoryEvent: DirectoryEvent
   readonly workspace: Workspace
   readonly journal: LifecycleJournal
@@ -36,8 +38,9 @@ export class SessionWorkspaceMoves {
 
   async initialize(ctx: HostContext): Promise<void> {
     const controller = ctx.get('sessionController') as { agents?: object }
-    const expected = this.deps.directoryEvent === 'workspace-root/change'
-      ? REVIEWED_PLACEMENT.profileOwner : REVIEWED_PLACEMENT.controllerOwner
+    const expected = this.deps.explicitMembership ? REVIEWED_PLACEMENT.environmentOwner
+      : this.deps.directoryEvent === 'workspace-root/change'
+        ? REVIEWED_PLACEMENT.profileOwner : REVIEWED_PLACEMENT.controllerOwner
     if (controller.agents === undefined
       || digest(Object.getPrototypeOf(controller.agents).constructor.toString()) !== expected) return
     const { workspace, journal, restoreWith } = this.deps
@@ -47,6 +50,12 @@ export class SessionWorkspaceMoves {
       const placement = record.done || attached ? record.target : record.previous
       if (placement !== undefined) this.placements.set(record.id, placement)
       this.records.set(record.id, record)
+    }
+    // 0.4 records membership independently of the immutable header cwd.
+    // There is no candidate-path filter to patch on these registries.
+    if (this.deps.explicitMembership) {
+      this.ready = true
+      return
     }
     const host = workspace.host
     restoreWith(patchLifecycleMethod(host, 'candidateMatches', original => (id: string, path: string) => {
@@ -78,9 +87,10 @@ export class SessionWorkspaceMoves {
       await this.deps.assertIdle(id)
       await this.deps.workspace.enqueueOperation(async () => {
         const target = this.deps.workspace.get(targetId)
-        const valid = target && await realpath(target.path)
-          .then(async path => path === target.path && (await lstat(path)).isDirectory()).catch(() => false)
-        if (!target || !valid) throw new Error('session/move-target-missing')
+        const cwd = target && workspaceDirectory(this.deps.workspace, target)
+        const valid = cwd && await realpath(cwd)
+          .then(async path => path === cwd && (await lstat(path)).isDirectory()).catch(() => false)
+        if (!target || !cwd || !valid) throw new Error('session/move-target-missing')
         const previous = this.placements.get(id)
         const record: MoveRecord = { version: 1, id, target: targetId, previous, done: false }
         try {
@@ -91,8 +101,8 @@ export class SessionWorkspaceMoves {
           // On retry an already flushed event must not be appended twice.
           const type = this.deps.directoryEvent
           const change = events.findLast(event => event.type === type)
-          if ((change?.data?.cwd ?? handle.header.cwd) !== target.path) {
-            await handle.append([{ type, seq: events.length, time: Date.now(), data: { cwd: target.path } }])
+          if ((change?.data?.cwd ?? handle.header.cwd) !== cwd) {
+            await handle.append([{ type, seq: events.length, time: Date.now(), data: { cwd, ...(change?.data?.host ? { host: change.data.host } : {}) } }])
             await handle.flush()
           }
           const source = this.deps.workspace.list().find(entity => this.deps.workspace.requireTable().get(entity.id)?.sessionIds.includes(id))

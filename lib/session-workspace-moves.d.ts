@@ -2,6 +2,7 @@ import type { HostContext } from './dsh.ts';
 import type { DirectoryEvent, MoveHandle, Workspace, WorkspaceEntity } from './session-lifecycle-host.ts';
 import type { LifecycleJournal, MoveRecord } from './session-lifecycle-journal.ts';
 interface MovementServices {
+    readonly explicitMembership?: boolean;
     readonly directoryEvent: DirectoryEvent;
     readonly workspace: Workspace;
     readonly journal: LifecycleJournal;

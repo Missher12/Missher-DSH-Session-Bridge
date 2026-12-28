@@ -16,7 +16,7 @@ export declare function inspectScratch(ctx: HostContext, registry: WorkspaceRegi
         sessionPaths: Map<string, string>;
         blanks: Set<string>;
     }>;
-    inspect: (workspace: Pick<WorkspaceLike, "id" | "title" | "path" | "sessionIds">, state: Awaited<ReturnType<() => Promise<{
+    inspect: (workspace: Pick<WorkspaceLike, "id" | "title" | "path" | "defaultEnvironmentId" | "sessionIds">, state: Awaited<ReturnType<() => Promise<{
         owners: readonly WorkspaceLike[];
         locations: Map<string, string>;
         sessionPaths: Map<string, string>;

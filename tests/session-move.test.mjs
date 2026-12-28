@@ -164,3 +164,53 @@ it('moves the working root with the host dialect and completes an interrupted at
     assert.equal(closed, 2)
   }
 })
+
+it('waits for the same lifecycle lock recovery on a move without replaying a request', async () => {
+  let route, adapter, checks = 0, moves = 0
+  registerSessionMoveRoute({
+    inject(_names, callback) { callback(this) },
+    get: key => key === 'sessionController' ? {} : {
+      fetch: { register(value) { route = value; return async () => {} } },
+    },
+    effect(start) { start() },
+  }, Object.assign(() => adapter, {
+    async ready(kind) {
+      assert.equal(kind, 'move')
+      if (++checks === 1) throw new Error('session/move-busy')
+      adapter = { canMove: true, async moveSession() { moves++ } }
+    },
+  }))
+  const post = () => route.fetch(new Request('http://localhost' + route.path, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 'one', targetWorkspaceId: 'two', confirmed: true }),
+  }))
+  assert.equal((await (await post()).json()).error.code, 'session/move-busy')
+  assert.equal(moves, 0)
+  assert.equal((await post()).status, 200)
+  assert.equal(moves, 1)
+})
+
+it('reads the default environment directory and retains the selected execution host', async () => {
+  const { SessionWorkspaceMoves } = await import('../lib/session-workspace-moves.js')
+  const { workspaceDirectory } = await import('../lib/workspace-directory.js')
+  const target = { id: 'target', defaultEnvironmentId: 'env', async attachSession() {} }
+  const workspace = {
+    get: () => target, list: () => [], enqueueOperation: fn => fn(),
+    environments: { mainDirectory(id) { assert.equal(id, 'env'); return process.cwd() } },
+  }
+  assert.throws(() => workspaceDirectory({}, { ...target, path: '/stale' }))
+  const host = { id: 'build', cwd: '/remote' }
+  const events = [{ type: 'workspace-root/change', data: { cwd: '/previous', host } }]
+  const moves = new SessionWorkspaceMoves({
+    explicitMembership: true, directoryEvent: 'workspace-root/change', workspace,
+    assertIdle: async () => {}, journal: { writeMove: async () => {} },
+    openWriter: async () => ({
+      read: async () => ({ events }), append: async batch => events.push(...batch),
+      flush: async () => {}, close: async () => {},
+    }),
+  })
+  await moves.complete('single', target.id)
+  await moves.complete('single', target.id)
+  assert.equal(events.length, 2)
+  assert.deepEqual(events[1].data, { cwd: process.cwd(), host })
+})

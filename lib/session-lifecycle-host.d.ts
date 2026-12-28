@@ -1,7 +1,12 @@
+/** Admit only the lifecycle service implementations covered by the compatibility checks. */
+import type { WorkspaceDirectories, WorkspaceLocation } from './workspace-directory.ts';
 import type { HostContext } from './dsh.ts';
+export declare const REVIEWED_RESERVATION = "b830ead43fbbcd61d23c3169e1ffcbd4fbf37c0c14cc1c7cc0c6892aac687a8f";
 /** The first generation is unnumbered. Reject mixed encodings and unknown generations. */
 export declare function isRc2SessionFile(name: string, compression?: string): boolean;
 export declare const REVIEWED_PLACEMENT: {
+    readonly environmentOwner: "782dbbc656e1960058d2de2e45ea21c30a583d53b853e2ac3c078677493aa8be";
+    readonly environmentDirectory: "8f3c9e1aa686e57ef3810b4479a156020da2406bdad338d88beca910b2d36ae1";
     readonly profileOwner: "48839d32ccab5e3f96f6ea474e0fb6a119e98d24e1aaf313347e11c99139bfb1";
     readonly workingDirectory: "fa1f32c3a197be743b381febe6cbbaff12b2247fa417d640f4fd74e72f8f1ef3";
     readonly controllerOwner: "7c5074f7b7c455ec7c0903f43cbb37381190b7bd554bccbff74296a3e329a6e7";
@@ -21,6 +26,7 @@ export interface Header {
     id: string;
     cwd?: string;
     parentSession?: string;
+    origin?: string;
 }
 export interface Lease {
     release(): Promise<void>;
@@ -39,6 +45,10 @@ interface WorkingDirectoryChange {
     time: number;
     data: {
         cwd: string;
+        host?: {
+            id: string;
+            cwd: string;
+        };
     };
 }
 export interface MoveHandle extends Handle {
@@ -48,6 +58,10 @@ export interface MoveHandle extends Handle {
             type: string;
             data?: {
                 cwd?: string;
+                host?: {
+                    id: string;
+                    cwd: string;
+                };
             };
         }[];
     }>;
@@ -75,14 +89,13 @@ export interface Persistence {
     open(id: string, access: 'read' | 'write'): Promise<MoveHandle>;
     writeDeletionTombstone?(directory: string, id: string): Promise<void>;
 }
-export interface WorkspaceEntity {
+export interface WorkspaceEntity extends WorkspaceLocation {
     id: string;
-    path: string;
     sessionIds: readonly string[];
     attachSession(id: string): Promise<void>;
     detachSession(id: string): Promise<void>;
 }
-export interface Workspace {
+export interface Workspace extends WorkspaceDirectories {
     headers: Map<string, Header>;
     sessionPaths: Map<string, string>;
     missingSessionPaths: Set<string>;
@@ -161,19 +174,20 @@ export declare function refuse(reason: string): never;
 export declare function missing(error: unknown): boolean;
 export declare const digest: (value: string) => string;
 /** Resolve an existing idle API owner without detaching a foreign Agent or disposing the controller. */
-export declare function controllerHandle(ctx: HostContext, agent: Agent): AgentHandle | undefined;
+export declare function controllerHandle(ctx: HostContext, agent: Agent, nativeReservation?: boolean): AgentHandle | undefined;
 /** Do not advertise the known 0.1.0 controller while the safe adapter is absent. */
 export declare function hasLegacyDeletion(controller: object): boolean;
 export declare function admitLifecycleHost(ctx: HostContext): {
     legacy: boolean;
     rc2: boolean;
+    nativeReservation: boolean;
     persistence: Persistence;
     workspace: Workspace;
     query: Query;
     cache: Cache | undefined;
     agents: Agents;
 };
-export declare function supportsBundledMovement(ctx: HostContext, rc2?: boolean): Promise<boolean>;
+export declare function supportsBundledMovement(ctx: HostContext, rc2?: boolean, nativeReservation?: boolean): Promise<boolean>;
 /** Preserve the caller's traced `this`; never bind registry methods to our scope. */
 export declare function patchLifecycleMethod<T extends object, K extends keyof T>(target: T, key: K, wrap: (original: (...args: never[]) => unknown) => (...args: never[]) => unknown, reviewedWrapper?: string): () => void;
 export {};

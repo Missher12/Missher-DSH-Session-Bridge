@@ -230,3 +230,72 @@ if (process.env.DSH_SDK_CHECKOUT) {
     }
   }
 }
+
+it('shares a fresh admission check after startup lock contention and never retries an unknown host', async () => {
+  const { registerSessionDeletion } = await import('../lib/session-deletion.js')
+  let attempts = 0
+  let dispose
+  const blocker = Object.assign(new Error('locked'), { name: 'SessionAlreadyOwnedError' })
+  const scope = {
+    get(name) {
+      if (name === 'sessionPersistence') {
+        if (++attempts === 1) throw blocker
+        throw new Error('session/delete-unsupported')
+      }
+      return {}
+    },
+    inject(names, callback) { callback(this) },
+    effect(start) { dispose = start() },
+  }
+  const lifecycle = registerSessionDeletion(scope)
+  await assert.rejects(lifecycle.ready(), /session\/delete-busy/)
+  assert.equal(attempts, 1)
+  assert.equal(lifecycle(), undefined)
+  await Promise.all(Array.from({ length: 8 }, () => lifecycle.ready()))
+  assert.equal(attempts, 2)
+  assert.equal(lifecycle(), undefined, 'unrecognized services must still be refused')
+  await lifecycle.ready()
+  assert.equal(attempts, 2, 'unsupported is permanent for this composition')
+  await dispose()
+})
+
+it('does not reinitialize a disposed companion when an earlier startup lease was busy', async () => {
+  const { registerSessionDeletion } = await import('../lib/session-deletion.js')
+  let dispose
+  let attempts = 0
+  const scope = {
+    get(name) {
+      if (name === 'sessionPersistence') {
+        attempts++
+        throw Object.assign(new Error('locked'), { name: 'SessionAlreadyOwnedError' })
+      }
+      return {}
+    },
+    inject(names, callback) { callback(this) },
+    effect(start) { dispose = start() },
+  }
+  const lifecycle = registerSessionDeletion(scope)
+  await dispose()
+  await lifecycle.ready()
+  assert.equal(attempts, 1)
+  assert.equal(lifecycle(), undefined)
+})
+
+it('keeps the 0.4 reservation and 0.3 writer adapters bound to their own exact releases', async t => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { supportsBundledMovement } = await import('../lib/session-lifecycle-host.js')
+  const folder = await mkdtemp(join(tmpdir(), 'bridge-reservation-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const installAnchor = join(folder, 'package.json')
+  const ctx = { get: key => key === 'profileContext' ? { installAnchor } : undefined }
+  for (const version of ['0.3.0-rc.4', '0.4.0-rc.10', '0.4.0-rc.1-dev', '0.4.0-rc.2', '0.4.0', '0.5.0']) {
+    await writeFile(installAnchor, JSON.stringify({ version }))
+    await assert.rejects(supportsBundledMovement(ctx, true, true), /session\/delete-unsupported/)
+  }
+  await writeFile(installAnchor, JSON.stringify({ version: '0.4.0-rc.1' }))
+  await assert.rejects(supportsBundledMovement(ctx, true), /session\/delete-unsupported/)
+  await assert.rejects(supportsBundledMovement(ctx, false, true), /session\/delete-unsupported/)
+  assert.equal(await supportsBundledMovement(ctx, true, true), false, 'no moves without the exact projection')
+})

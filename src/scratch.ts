@@ -15,6 +15,7 @@
  * @module dsh-session-bridge/scratch
  */
 
+import { workspaceDirectory } from './workspace-directory.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -122,7 +123,7 @@ async function withScratchDirectory<T>(
   signal?.throwIfAborted()
 
   return finish(workspace === undefined ? { path } : {
-    path: workspace.path, workspaceId: workspace.id, workspaceTitle: workspace.title,
+    path: workspaceDirectory(registry, workspace), workspaceId: workspace.id, workspaceTitle: workspace.title,
   })
 }
 

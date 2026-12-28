@@ -12,6 +12,7 @@
  *
  * @module dsh-session-bridge/dsh
  */
+import type { WorkspaceDirectories, WorkspaceLocation } from './workspace-directory.ts';
 /** One durable Session header, reduced to the fields the bridge reasons about. */
 export interface SessionHeaderLike {
     readonly id: string;
@@ -132,16 +133,15 @@ export interface SessionControllerLike {
     }>;
 }
 /** One durable Workspace registration. */
-export interface WorkspaceLike {
+export interface WorkspaceLike extends WorkspaceLocation {
     readonly id: string;
-    readonly path: string;
     readonly title: string;
     /** Sessions accounted to this Workspace, in manual order. */
     readonly sessionIds: readonly string[];
     attachSession(sessionId: string): Promise<void>;
 }
 /** The `ctx.workspaceRegistry` slice: durable project registration. */
-export interface WorkspaceRegistryLike {
+export interface WorkspaceRegistryLike extends WorkspaceDirectories {
     create(path: string, title?: string): Promise<WorkspaceLike>;
     get(id: string): WorkspaceLike | undefined;
     list(): readonly WorkspaceLike[];

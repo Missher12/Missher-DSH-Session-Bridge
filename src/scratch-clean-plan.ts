@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './workspace-directory.ts'
 import { lstat, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { sessionControllerOf } from './dsh.ts'
@@ -65,7 +66,7 @@ export function inspectScratch(
         const cwd = row.projections?.values?.workingDirectory ?? row.cwd
         if (typeof cwd === 'string' && isAbsolute(cwd)) sessionPaths.set(row.sessionId, cwd)
       }
-      const paths = new Set([...owners.map(owner => owner.path), ...sessionPaths.values()])
+      const paths = new Set([...owners.map(owner => workspaceDirectory(registry, owner)), ...sessionPaths.values()])
       await Promise.all([...paths].map(async path => {
         locations.set(path, await realpath(path).catch(() => resolve(path)))
       }))
@@ -73,10 +74,10 @@ export function inspectScratch(
     return { owners, locations, sessionPaths, blanks: new Set(rows.filter(row => row.blank && !row.running).map(row => row.sessionId)) }
   }
 
-  const inspect = async (workspace: Pick<WorkspaceLike, 'id' | 'title' | 'path' | 'sessionIds'>,
+  const inspect = async (workspace: Pick<WorkspaceLike, 'id' | 'title' | 'path' | 'defaultEnvironmentId' | 'sessionIds'>,
     state: Awaited<ReturnType<typeof snapshot>>): Promise<CleanupTarget | undefined> => {
     const { id, title } = workspace
-    const path = resolve(workspace.path)
+    const path = resolve(workspaceDirectory(registry, workspace))
     if (!eligiblePath(path)) return
     // Directory users and registered members can overlap. A new attachment
     // must invalidate file confirmation even when the directory user was known.
@@ -87,7 +88,8 @@ export function inspectScratch(
       directory = await identity(path)
       if (!directory) return
       for (const other of state.owners) {
-        if (other.id !== id && (inside(path, other.path) || inside(path, state.locations.get(other.path)!))) return
+        const otherPath = workspaceDirectory(registry, other)
+        if (other.id !== id && (inside(path, otherPath) || inside(path, state.locations.get(otherPath)!))) return
       }
       for (const [sessionId, cwd] of state.sessionPaths) {
         if (inside(path, cwd) || inside(path, state.locations.get(cwd)!)) sessions.add(sessionId)

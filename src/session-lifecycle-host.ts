@@ -1,4 +1,5 @@
 /** Admit only the lifecycle service implementations covered by the compatibility checks. */
+import type { WorkspaceDirectories, WorkspaceLocation } from './workspace-directory.ts'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { HostContext } from './dsh.ts'
@@ -32,6 +33,27 @@ const RC2_OWNER = {
   agent: 'e1d2654e78f55a08e9c7c641c8e94b96e9f42b5bfe798c303524dcae7d7dfbed',
 }
 
+// DSH 0.4.0-rc.1 adds a single-writer deletion reservation and independent
+// Workspace membership. Admit these services only as a complete set.
+const RC1_04_JSONL = {
+  sessionPersistence: '5741394eb15182f0b4386f999c2892cf1ae25b7673367e7caa65fb66853faa32',
+  workspaceRegistry: '60c6f1efe2dbe258cd003fd2523c76fb42cc2260a19738cc9c0d430e4d251eb0',
+  sessionProjectionCache: RC2_JSONL.sessionProjectionCache,
+  sessionQuery: RC2_JSONL.sessionQuery,
+  sessions: RC2_JSONL.sessions,
+  agents: '759d7ea492327412e5c1c362dadf37aa5dc55c4f37f15634144ecbc616aea6cb',
+  sessionController: '4a8703e703b50560f8fcbbf57321918e69ee38bf2cf18c927637e42b59afdf0d',
+  owner: '782dbbc656e1960058d2de2e45ea21c30a583d53b853e2ac3c078677493aa8be',
+  commands: '85c43e7b9c67c19938c4f2a2a7057d677f38a95d10655cca5a6858750415e301',
+  environments: '64f2e7022c0048cae87baa32317c5f55f1e187ad5ed435605eb3d61665c32c53',
+} as const
+const RC1_04_OWNER = {
+  fiber: 'afcd4c2a370df13c73fdb3cf6721fb27619716341f78662d48379c99fb5ce98f',
+  factory: RC2_OWNER.factory,
+  agent: '74b37929ae7d4473054c7d85c1fd2493d26b590b21cd9f6b2e53d1fb7d0687c2',
+} as const
+export const REVIEWED_RESERVATION = 'b830ead43fbbcd61d23c3169e1ffcbd4fbf37c0c14cc1c7cc0c6892aac687a8f'
+
 /** The first generation is unnumbered. Reject mixed encodings and unknown generations. */
 export function isRc2SessionFile(name: string, compression?: string): boolean {
   if (compression !== 'none' && compression !== 'zstd') return false
@@ -42,6 +64,8 @@ export function isRc2SessionFile(name: string, compression?: string): boolean {
 }
 
 export const REVIEWED_PLACEMENT = {
+  environmentOwner: RC1_04_JSONL.owner,
+  environmentDirectory: '8f3c9e1aa686e57ef3810b4479a156020da2406bdad338d88beca910b2d36ae1',
   profileOwner: RC2_JSONL.owner,
   workingDirectory: 'fa1f32c3a197be743b381febe6cbbaff12b2247fa417d640f4fd74e72f8f1ef3',
   controllerOwner: '7c5074f7b7c455ec7c0903f43cbb37381190b7bd554bccbff74296a3e329a6e7',
@@ -60,15 +84,15 @@ export const LEGACY = {
   deleteArchivedSession: '1c887f0de84ecab08d155d7a220da542a812ff9b329af3c7f84111307ff271ed',
 } as const
 
-export interface Header { id: string; cwd?: string; parentSession?: string }
+export interface Header { id: string; cwd?: string; parentSession?: string; origin?: string }
 export interface Lease { release(): Promise<void> }
 export interface LeaseClass { acquire(directory: string, id: string, filename: string): Promise<Lease> }
 export interface Handle { flush(): Promise<void>; close(): Promise<void> }
 export type DirectoryEvent = 'working-directory/change' | 'workspace-root/change'
-interface WorkingDirectoryChange { type: DirectoryEvent; seq: number; time: number; data: { cwd: string } }
+interface WorkingDirectoryChange { type: DirectoryEvent; seq: number; time: number; data: { cwd: string; host?: { id: string; cwd: string } } }
 export interface MoveHandle extends Handle {
   header: Header
-  read(): Promise<{ events: readonly { type: string; data?: { cwd?: string } }[] }>
+  read(): Promise<{ events: readonly { type: string; data?: { cwd?: string; host?: { id: string; cwd: string } } }[] }>
   append(events: readonly WorkingDirectoryChange[]): Promise<void>
 }
 export interface Persistence {
@@ -84,14 +108,13 @@ export interface Persistence {
   open(id: string, access: 'read' | 'write'): Promise<MoveHandle>
   writeDeletionTombstone?(directory: string, id: string): Promise<void>
 }
-export interface WorkspaceEntity {
+export interface WorkspaceEntity extends WorkspaceLocation {
   id: string
-  path: string
   sessionIds: readonly string[]
   attachSession(id: string): Promise<void>
   detachSession(id: string): Promise<void>
 }
-export interface Workspace {
+export interface Workspace extends WorkspaceDirectories {
   headers: Map<string, Header>
   sessionPaths: Map<string, string>
   missingSessionPaths: Set<string>
@@ -139,15 +162,16 @@ type Cleanup = (() => Promise<void> | void) & { [symbol: symbol]: { label?: stri
 interface ApiOwner { ctx: { fiber: { _disposables: Iterable<Cleanup> } } }
 
 /** Resolve an existing idle API owner without detaching a foreign Agent or disposing the controller. */
-export function controllerHandle(ctx: HostContext, agent: Agent): AgentHandle | undefined {
+export function controllerHandle(ctx: HostContext, agent: Agent, nativeReservation = false): AgentHandle | undefined {
   const controller = ctx.get('sessionController') as { agents: ApiOwner; commands: ApiOwner }
   const agents = ctx.get('agents') as Agents & { factory?: { target: object } }
+  const expected = nativeReservation ? RC1_04_OWNER : RC2_OWNER
   const fiber = controller.agents.ctx.fiber
   const factory = agents.factory?.target
   if (fiber !== controller.commands.ctx.fiber || !factory
-    || digest(Object.getPrototypeOf(fiber).constructor.toString()) !== RC2_OWNER.fiber
-    || digest(Object.getPrototypeOf(factory).constructor.toString()) !== RC2_OWNER.factory
-    || digest(Object.getPrototypeOf(agent).constructor.toString()) !== RC2_OWNER.agent) return
+    || digest(Object.getPrototypeOf(fiber).constructor.toString()) !== expected.fiber
+    || digest(Object.getPrototypeOf(factory).constructor.toString()) !== expected.factory
+    || digest(Object.getPrototypeOf(agent).constructor.toString()) !== expected.agent) return
   const effects = () => Array.from(fiber._disposables).filter(fn =>
     fn[Symbol.for('cordis.effect')]?.label === `agentLoop.lifecycle(${agent.id})`)
   const [release, ...others] = effects()
@@ -169,31 +193,45 @@ export function hasLegacyDeletion(controller: object): boolean {
 
 export function admitLifecycleHost(ctx: HostContext) {
   const storage = ctx.get('sessionPersistence')
-  const legacy = storage !== undefined
-    && digest(Object.getPrototypeOf(storage).constructor.toString()) === LEGACY.sessionPersistence
-  const rc2 = storage !== undefined
-    && digest(Object.getPrototypeOf(storage).constructor.toString()) === RC2_JSONL.sessionPersistence
+  const implementation = storage == null ? undefined : digest(Object.getPrototypeOf(storage).constructor.toString())
+  const legacy = implementation === LEGACY.sessionPersistence
+  const nativeReservation = implementation === RC1_04_JSONL.sessionPersistence
+  const rc2 = nativeReservation || implementation === RC2_JSONL.sessionPersistence
   const controller = ctx.get('sessionController') as { agents?: object; commands?: object }
-  for (const [name, fingerprint] of Object.entries(rc2 ? RC2_JSONL : REVIEWED)) {
-    const service = name === 'owner' ? controller.agents : name === 'commands' ? controller.commands : ctx.get(name)
+  const services = nativeReservation ? RC1_04_JSONL : rc2 ? RC2_JSONL : REVIEWED
+  const workspace = ctx.get('workspaceRegistry') as Workspace
+  for (const [name, fingerprint] of Object.entries(services)) {
+    const service = name === 'owner' ? controller.agents : name === 'commands' ? controller.commands
+      : name === 'environments' ? workspace?.environments : ctx.get(name)
     if (!rc2 && name === 'sessionProjectionCache' && service === undefined) continue
     const expected = legacy && (name === 'sessionPersistence' || name === 'workspaceRegistry') ? LEGACY[name] : fingerprint
-    if (service === undefined || digest(Object.getPrototypeOf(service).constructor.toString()) !== expected) refuse('unsupported')
+    if (service == null || digest(Object.getPrototypeOf(service).constructor.toString()) !== expected) refuse('unsupported')
+  }
+  if (nativeReservation) {
+    const backend = storage as { capabilities(): { delete?: boolean } }
+    if (Object.hasOwn(backend, 'reserveDeletion') || Object.hasOwn(workspace, 'forgetDeletedSessions')
+      || backend.capabilities().delete !== true) refuse('unsupported')
   }
   return {
-    legacy, rc2,
+    legacy, rc2, nativeReservation,
     persistence: storage as Persistence,
-    workspace: ctx.get('workspaceRegistry') as Workspace,
+    workspace,
     query: ctx.get('sessionQuery') as Query,
     cache: ctx.get('sessionProjectionCache') as Cache | undefined,
     agents: ctx.get('agents') as Agents,
   }
 }
 
-export async function supportsBundledMovement(ctx: HostContext, rc2 = false): Promise<boolean> {
+export async function supportsBundledMovement(ctx: HostContext, rc2 = false, nativeReservation = false): Promise<boolean> {
   const profile = ctx.get('profileContext') as { installAnchor?: unknown } | undefined
   if (typeof profile?.installAnchor !== 'string') refuse('unsupported')
   const host = JSON.parse(await readFile(profile.installAnchor, 'utf8')) as { version?: string }
+  if (nativeReservation) {
+    if (!rc2 || host.version !== '0.4.0-rc.1') refuse('unsupported')
+    const directory = ctx.get('workingDirectory')
+    return directory != null
+      && digest(Object.getPrototypeOf(directory).constructor.toString()) === REVIEWED_PLACEMENT.environmentDirectory
+  }
   if (rc2) {
     if (host.version !== '0.3.0-rc.2' && host.version !== '0.3.0-rc.3' && host.version !== '0.3.0-rc.4') refuse('unsupported')
     // 0.3 ignores legacy directory events. Require the reviewed projection,

@@ -1,10 +1,11 @@
+import { workspaceDirectory } from './workspace-directory.ts'
 import type { WorkspaceLike, WorkspaceRegistryLike } from './dsh.ts'
 
 // DSH 0.2.2-rc.5 and 0.3.0-rc.1 serialize registry order separately from
 // Workspace.attachSession. The public delete(id) has no conditional variant.
 interface WorkspaceTable {
   readonly host: { enqueue<T>(job: () => Promise<T>): Promise<T> }
-  get(id: string): Pick<WorkspaceLike, 'path' | 'sessionIds'> | undefined
+  get(id: string): Pick<WorkspaceLike, 'path' | 'defaultEnvironmentId' | 'sessionIds'> | undefined
   delete(id: string): Promise<boolean>
 }
 
@@ -19,12 +20,13 @@ export function captureMembership(registry: WorkspaceRegistryLike) {
   // Entities are mutable. Copy their membership before the first asynchronous
   // lookup, including blank sessions that would otherwise qualify for cleanup.
   const initial = new Map(registry.list().map(workspace => [workspace.id, {
-    workspace, path: workspace.path, members: new Set(workspace.sessionIds),
+    workspace, path: workspaceDirectory(registry, workspace), environment: workspace.defaultEnvironmentId, members: new Set(workspace.sessionIds),
   }]))
 
   function matches(id: string, record: ReturnType<WorkspaceTable['get']>): boolean {
     const before = initial.get(id)
-    if (!before || !record || record.path !== before.path) return false
+    if (!before || !record || record.defaultEnvironmentId !== before.environment
+      || workspaceDirectory(registry, record) !== before.path) return false
     const ids = record.sessionIds
     return ids.length === before.members.size && ids.every(member => before.members.has(member))
   }
