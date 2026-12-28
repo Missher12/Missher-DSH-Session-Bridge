@@ -1,7 +1,7 @@
 {
   "package": "@missher/dsh-session-bridge",
-  "packageVersion": "1.2.5",
-  "candidateStatus": "1.2.5 release. Permanent single-session deletion supports the reviewed JSONL services on DSH 0.3.0-rc.2, rc.3, rc.4 and 0.4.0-rc.1. Cross-workspace moves require 0.3.0-rc.4 or 0.4.0-rc.1 with the matching directory service. Startup lock contention is retryable.",
+  "packageVersion": "1.2.6",
+  "candidateStatus": "1.2.6 release. Permanent single-session deletion supports the reviewed JSONL services on DSH 0.3.0-rc.2, rc.3, rc.4 and 0.4.0-rc.1. Cross-workspace moves require 0.3.0-rc.4 or 0.4.0-rc.1 with the matching directory service. Reopening the menu after startup lock contention or a temporary storage failure rechecks availability without replaying deletion. On supported POSIX systems the plugin recreates a missing registered fixed scratch directory at startup or on session access. It does not recover lost files.",
   "workspaceMoveRc4": {
     "event": "workspace-root/change",
     "scope": "DSH 0.3.0-rc.4, verified JSONL and working directory services, Intel macOS. Preserve the original header, session identity and history.",

@@ -18,15 +18,15 @@ export async function syncDirectory(path: string): Promise<void> {
 
 async function ensureDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true, mode: 0o700 })
-  if (!(await lstat(path)).isDirectory()) refuse('unsupported')
+  if (!(await lstat(path)).isDirectory()) refuse('unsafe')
 }
 
 async function readRecord(directory: string, name: string): Promise<Partial<DeletionRecord & MoveRecord>> {
   const path = join(directory, name)
-  if (!(await lstat(path)).isFile()) refuse('unsupported')
+  if (!(await lstat(path)).isFile()) refuse('unsafe')
   const value = JSON.parse(await readFile(path, 'utf8')) as Partial<DeletionRecord & MoveRecord>
   if (value.version !== 1 || typeof value.id !== 'string' || recordName(value.id) !== name
-    || typeof value.done !== 'boolean') refuse('unsupported')
+    || typeof value.done !== 'boolean') refuse('unsafe')
   return value
 }
 
@@ -68,7 +68,7 @@ export class LifecycleJournal {
 
   private async readDeletion(name: string, expectedId?: string): Promise<DeletionRecord> {
     const value = await readRecord(this.records, name)
-    if (typeof value.directory !== 'string' || (expectedId !== undefined && value.id !== expectedId)) refuse('unsupported')
+    if (typeof value.directory !== 'string' || (expectedId !== undefined && value.id !== expectedId)) refuse('unsafe')
     return value as DeletionRecord
   }
 
@@ -97,7 +97,7 @@ export class LifecycleJournal {
     for (const name of await readdir(this.moves)) {
       if (!RECORD_NAME.test(name)) continue
       const value = await readRecord(this.moves, name)
-      if (typeof value.target !== 'string' || (value.previous !== undefined && typeof value.previous !== 'string')) refuse('unsupported')
+      if (typeof value.target !== 'string' || (value.previous !== undefined && typeof value.previous !== 'string')) refuse('unsafe')
       yield value as MoveRecord
     }
   }
@@ -111,11 +111,11 @@ export class LifecycleJournal {
 
   async sessionDirectory(path: string): Promise<string> {
     const parts = path.split(sep)
-    if (parts.length !== 2 || parts.some(part => !part || part === '.' || part === '..') || parts[0] === JOURNAL_DIRECTORY) refuse('unsupported')
+    if (parts.length !== 2 || parts.some(part => !part || part === '.' || part === '..') || parts[0] === JOURNAL_DIRECTORY) refuse('unsafe')
     const absolute = resolve(this.root, path)
-    if (relative(this.root, absolute) !== path) refuse('unsupported')
+    if (relative(this.root, absolute) !== path) refuse('unsafe')
     for (const directory of [dirname(absolute), absolute]) {
-      if (!(await lstat(directory)).isDirectory() || await realpath(directory) !== directory) refuse('unsupported')
+      if (!(await lstat(directory)).isDirectory() || await realpath(directory) !== directory) refuse('unsafe')
     }
     return absolute
   }

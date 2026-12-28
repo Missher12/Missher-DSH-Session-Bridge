@@ -20,6 +20,22 @@ export interface SessionDeletion { deleteSession(id: string): Promise<void> }
 
 interface Ownership { active: boolean; movedClaim?: { original: string; target: string } }
 
+// Retry only a failed startup check, after its hooks have been removed.
+// Filesystem errors can clear without a host restart. Unknown service
+// implementations and invalid metadata must remain blocked.
+const retryableStorageErrors = new Set([
+  'EACCES', 'EPERM', 'EBUSY', 'EAGAIN', 'EMFILE', 'ENFILE', 'ENOENT',
+  'ENOSPC', 'EDQUOT', 'EROFS', 'EINTR', 'ETIMEDOUT',
+])
+
+function startupFailure(error: unknown): 'busy' | 'unavailable' | 'unsupported' | 'failed' {
+  if (!(error instanceof Error)) return 'failed'
+  if (error.name === 'SessionAlreadyOwnedError') return 'busy'
+  if (error.message === 'session/delete-unsupported') return 'unsupported'
+  const code = (error as NodeJS.ErrnoException).code
+  return code && retryableStorageErrors.has(code) ? 'unavailable' : 'failed'
+}
+
 /** Install for a reviewed composition, including the old lifecycle decorator. */
 export function registerSessionDeletion(ctx: HostContext) {
   let prepare: ((kind: 'delete' | 'move') => Promise<void>) | undefined
@@ -32,20 +48,19 @@ export function registerSessionDeletion(ctx: HostContext) {
       let adapter: JsonlDeletion | undefined
       let closing = false
       let retry = false
-      const initialize = async (): Promise<'ready' | 'busy' | 'unsupported'> => {
+      const initialize = async () => {
         try {
           adapter = new JsonlDeletion(scope)
           await adapter.initialize()
           if (!closing) available = adapter
-          return 'ready'
+          return 'ready' as const
         } catch (error) {
           await adapter?.dispose()
           adapter = undefined
-          // An occupied startup lease says nothing about storage compatibility.
-          // Only retry this transient failure, after the old hooks are gone.
-          retry = error instanceof Error && error.name === 'SessionAlreadyOwnedError'
+          const failure = startupFailure(error)
+          retry = failure === 'busy' || failure === 'unavailable'
           warn(scope, `session-bridge: deletion companion unavailable: ${String(error)}`)
-          return retry ? 'busy' : 'unsupported'
+          return failure
         }
       }
       let pending = initialize()
@@ -55,7 +70,8 @@ export function registerSessionDeletion(ctx: HostContext) {
           pending = initialize()
         }
         // Concurrent probes share this attempt. Never replay a deletion request.
-        if (await pending === 'busy') throw new Error(`session/${kind}-busy`)
+        const state = await pending
+        if (state !== 'ready' && state !== 'unsupported') throw new Error(`session/${kind}-${state}`)
       }
       prepare = ensure
       return async () => {
@@ -413,7 +429,7 @@ export class JsonlDeletion implements SessionDeletion {
         ? isRc2SessionFile(entry.name, this.persistence.compression)
         : /^session\.(?:v\d+\.jsonl(?:\.zstd)?|migration\.[\w-]+\.jsonl(?:\.zstd)?\.tmp)$/u.test(entry.name)
           || (this.legacy && /^session\.deleted\.\d+\.[a-f0-9]{12}$/u.test(entry.name))
-      if (!entry.isFile() || !recognized) refuse('unsupported')
+      if (!entry.isFile() || !recognized) refuse('unsafe')
       files.push(join(directory, entry.name))
     }
     return files
@@ -443,23 +459,23 @@ export class JsonlDeletion implements SessionDeletion {
         const remaining = await this.journal.sessionDirectory(previous.directory).catch(error => {
           if (!missing(error)) throw error
         })
-        if (remaining && (await this.artifacts(remaining)).length) refuse('unsupported')
+        if (remaining && (await this.artifacts(remaining)).length) refuse('unsafe')
         return await this.finishReserved(previous)
       }
       const path = relative(this.journal.root, dir)
-      if (previous && path !== previous.directory) refuse('unsupported')
+      if (previous && path !== previous.directory) refuse('unsafe')
       if (await this.journal.sessionDirectory(path) !== dir
-        || basename(dir) !== basename(dirname(storage.locate({ id }).path))) refuse('unsupported')
+        || basename(dir) !== basename(dirname(storage.locate({ id }).path))) refuse('unsafe')
       if (!previous) {
         const header = (await storage.stat(id))?.header
-        if (header?.id !== id) refuse('unsupported')
+        if (header?.id !== id) refuse('unsafe')
         await this.assertStoredIdle(id, 'delete')
         await this.assertNoChildren(id)
         await this.assertNoActivity(id, 'delete')
       }
       // A reservation removes the entire directory. Reject extra entries,
       // symlinks and unsupported generations before making intent durable.
-      if (!(await this.artifacts(dir)).length) refuse('unsupported')
+      if (!(await this.artifacts(dir)).length) refuse('unsafe')
       const record = previous ?? { version: 1, id, directory: path, done: false }
       if (!previous) await this.journal.writeDeletion(record)
       this.removedHeaders.add(id)
@@ -505,7 +521,7 @@ export class JsonlDeletion implements SessionDeletion {
         // Replays must match the native encoded session ID even when the
         // current generation has already been removed by an interrupted run.
         const storage = this.persistence as Persistence & { locate(header: Header): { path: string } }
-        if (basename(directory) !== basename(dirname(storage.locate({ id }).path))) refuse('unsupported')
+        if (basename(directory) !== basename(dirname(storage.locate({ id }).path))) refuse('unsafe')
       }
       if (this.legacy) {
         lifecycle = await this.leaseClass!.acquire(directory, id, 'session.lifecycle.lock')
@@ -582,7 +598,7 @@ export class JsonlDeletion implements SessionDeletion {
       if (inbox) {
         if (inbox['next-turn'].length || inbox['next-step'].length) throw new Error(`session/${kind}-active`)
       } else if (observation.events.some(event => event.type === 'agent/inbox/spliced')) {
-        throw new Error(`session/${kind}-unsupported`)
+        throw new Error(kind === 'delete' ? 'session/delete-unsafe' : 'session/move-unsupported')
       }
     } finally { observation[Symbol.dispose]() }
   }

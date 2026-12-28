@@ -299,3 +299,79 @@ it('keeps the 0.4 reservation and 0.3 writer adapters bound to their own exact r
   await assert.rejects(supportsBundledMovement(ctx, false, true), /session\/delete-unsupported/)
   assert.equal(await supportsBundledMovement(ctx, true, true), false, 'no moves without the exact projection')
 })
+
+it('rechecks temporary storage failures without caching unsupported or replaying a POST', async () => {
+  const { registerSessionDeletion } = await import('../lib/session-deletion.js')
+  let route, dispose, attempts = 0
+  const scope = {
+    inject(_names, callback) { callback(this) },
+    effect(start, label) {
+      const stop = start()
+      if (label.includes('companion')) dispose = stop
+    },
+    get(name) {
+      if (name === 'connection') return { fetch: { register(value) { route = value; return async () => {} } } }
+      if (name === 'sessionPersistence') {
+        attempts++
+        if (attempts <= 3) throw Object.assign(new Error('open lock'), { code: 'EACCES' })
+      }
+      return {}
+    },
+  }
+  const lifecycle = registerSessionDeletion(scope)
+  registerSessionDeleteRoute(scope, lifecycle)
+  const request = (body) => route.fetch(new Request('http://localhost' + route.path, body && {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }))
+  const blocked = await request({ sessionId: 'temporary', confirmed: true })
+  assert.equal(blocked.status, 409)
+  assert.equal((await blocked.json()).error.code, 'session/delete-unavailable')
+  const probes = await Promise.all(Array.from({ length: 8 }, () => request()))
+  assert(probes.every(r => r.status === 409))
+  assert.equal(attempts, 2, 'concurrent requests must share one recheck')
+  await assert.rejects(lifecycle.ready('move'), /session\/move-unavailable/)
+  assert.equal(attempts, 3)
+  const result = await request()
+  assert.deepEqual(await result.json(), { supported: false, reason: 'session/delete-unsupported' })
+  const afterRecheck = attempts
+  await request()
+  assert.equal(attempts, afterRecheck, 'unrecognized services remain blocked')
+  assert.equal(lifecycle(), undefined)
+  await dispose()
+})
+
+it('keeps a local initialization failure distinct from a missing host capability', async () => {
+  const { registerSessionDeletion } = await import('../lib/session-deletion.js')
+  let calls = 0, stop
+  const lifecycle = registerSessionDeletion({
+    inject(_names, callback) { callback(this) },
+    effect(start) { stop = start() },
+    get(name) {
+      if (name === 'sessionPersistence') {
+        calls++
+        throw new SyntaxError('invalid local metadata')
+      }
+      return {}
+    },
+  })
+  await assert.rejects(lifecycle.ready(), /session\/delete-failed/)
+  await assert.rejects(lifecycle.ready(), /session\/delete-failed/)
+  assert.equal(calls, 1)
+  assert.equal(lifecycle(), undefined)
+  await stop()
+})
+
+it('does not classify unrecognized files in one session as an unsupported host', async t => {
+  const { JsonlDeletion } = await import('../lib/session-deletion.js')
+  const { mkdtemp, readFile, writeFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-extra-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'extra.txt')
+  await writeFile(file, 'keep')
+  await assert.rejects(JsonlDeletion.prototype.artifacts.call({
+    rc2: true, persistence: { compression: 'zstd' },
+  }, dir), /session\/delete-unsafe/)
+  assert.equal(await readFile(file, 'utf8'), 'keep')
+})

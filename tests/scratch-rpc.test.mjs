@@ -127,3 +127,117 @@ it('registers a scoped Fetch route behind Connection authentication and retries 
     assert.equal(disposed, true)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+async function recoveryFixture(t) {
+  const { registerScratchRecovery } = await import('../lib/fixed-scratch.js')
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bridge-repair-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'dsh-scratch')
+  const item = { id: 'only', title: 'untouched', path, sessionIds: ['old'] }
+  const registry = { list: () => [item], create: () => assert.fail('must not register') }
+  const workingDirectory = { get: () => path }
+  const services = { workspaceRegistry: registry, workingDirectory }
+  let pending, stop, listener
+  const scope = {
+    get(name) { return services[name] },
+    inject(names, callback) { if (names.every(name => this.get(name))) pending = callback(this) },
+    effect(start) { stop = start() },
+    on(name, fn) { assert.equal(name, 'working-directory/access'); listener = fn },
+  }
+  const request = { agent: { id: 'old', session: { header: { id: 'old', cwd: path } } }, path: null, signal: signal() }
+  return { root, path, item, registry, workingDirectory,
+    start(parent = root) { registerScratchRecovery(scope, parent); return pending },
+    stop() { stop() },
+    access(overrides = {}, next = async () => 'host') { return listener({ ...request, ...overrides }, next) },
+  }
+}
+
+it('repairs a registered scratch at activation and before concurrent old session access', async t => {
+  const { lstat, rmdir } = await import('node:fs/promises')
+  const f = await recoveryFixture(t)
+  delete f.item.path
+  f.item.defaultEnvironmentId = 'env'
+  f.registry.environments = { mainDirectory: id => id === 'env' ? f.path : undefined }
+  f.registry.resolveBySession = id => id === 'old' ? f.item : undefined
+  await f.start()
+  assert.equal((await lstat(f.path)).mode & 0o777, 0o700)
+  await rmdir(f.path)
+  let calls = 0
+  const next = async () => { calls++; assert((await lstat(f.path)).isDirectory()); return 'host' }
+  assert.deepEqual(await Promise.all(Array.from({ length: 9 }, () => f.access({}, next))), Array(9).fill('host'))
+  assert.equal(calls, 9)
+  await rmdir(f.path)
+  f.stop()
+  assert.equal(await f.access(), 'host')
+  await assert.rejects(lstat(f.path), { code: 'ENOENT' })
+})
+
+it('leaves new, moved, unrelated, cancelled and unregistered directories to the host', async t => {
+  const { lstat } = await import('node:fs/promises')
+  const f = await recoveryFixture(t)
+  f.registry.list = () => []
+  await f.start()
+  assert.equal(await f.access(), 'host')
+  f.registry.list = () => [f.item]
+  f.item.sessionIds = ['unrelated']
+  await f.access()
+  f.item.sessionIds = ['old']
+  await f.access({ path: f.path })
+  await f.access({ host: null })
+  await f.access({ signal: AbortSignal.abort() })
+  f.workingDirectory.get = () => join(f.root, 'moved')
+  await assert.rejects(f.access({}, async () => { throw new Error('host rejection') }), /host rejection/)
+  await assert.rejects(lstat(f.path), { code: 'ENOENT' })
+  f.workingDirectory.get = () => f.path
+  await f.access()
+  assert((await lstat(f.path)).isDirectory())
+})
+
+it('does not follow custom root links, create parents, or repair directories for a different user', async t => {
+  const { chmod, lstat } = await import('node:fs/promises')
+  const f = await recoveryFixture(t)
+  const link = join(f.root, 'alias')
+  await symlink(f.root, link)
+  await f.start(link)
+  await f.access()
+  await assert.rejects(lstat(f.path), { code: 'ENOENT' })
+  f.stop()
+  await chmod(f.root, 0o777)
+  await f.start()
+  await f.access()
+  await assert.rejects(lstat(f.path), { code: 'ENOENT' })
+  await chmod(f.root, 0o700)
+  if (process.getuid) {
+    const mock = t.mock.method(process, 'getuid', () => 12345678)
+    try { await f.access() } finally { mock.mock.restore() }
+    await assert.rejects(lstat(f.path), { code: 'ENOENT' })
+  }
+  f.stop()
+  const missing = join(f.root, 'missing')
+  f.item.path = join(missing, 'dsh-scratch')
+  await f.start(missing)
+  await assert.rejects(lstat(missing), { code: 'ENOENT' })
+})
+
+it('leaves existing scratch files, symlinks and writable directories untouched', async t => {
+  const { chmod, lstat, readFile, readlink, unlink } = await import('node:fs/promises')
+  const f = await recoveryFixture(t)
+  await writeFile(f.path, 'keep')
+  await f.start()
+  await f.access()
+  assert.equal(await readFile(f.path, 'utf8'), 'keep')
+  await unlink(f.path)
+  const dest = join(f.root, 'other')
+  await symlink(dest, f.path)
+  await f.access()
+  assert.equal(await readlink(f.path), dest)
+  await assert.rejects(lstat(dest), { code: 'ENOENT' })
+  await unlink(f.path)
+  await mkdir(f.path)
+  await chmod(f.path, 0o777)
+  const before = await lstat(f.path)
+  await f.access()
+  const after = await lstat(f.path)
+  assert.equal(after.ino, before.ino)
+  assert.equal(after.mode, before.mode)
+})

@@ -33,6 +33,7 @@ import { registerBridgePrompt } from './prompt.ts'
 import { registerSessionDeleteRoute } from './session-delete-route.ts'
 import { registerSessionDeletion } from './session-deletion.ts'
 import { registerSessionMoveRoute } from './session-move-route.ts'
+import { registerScratchRecovery } from './fixed-scratch.ts'
 import { registerScratchRoute } from './scratch-route.ts'
 import { registerBridgeTools } from './tools.ts'
 
@@ -64,6 +65,7 @@ export function apply(ctx: HostContext, config: Config = {}): void {
   registerBridgeTools(ctx, resolved)
   ctx.inject(['commands'], scope => { registerBridgeCommands(scope, resolved) })
   registerScratchRoute(ctx, resolved.scratchRoot)
+  registerScratchRecovery(ctx, resolved.scratchRoot)
   const lifecycle = registerSessionDeletion(ctx)
   registerSessionDeleteRoute(ctx, lifecycle)
   registerSessionMoveRoute(ctx, lifecycle)
