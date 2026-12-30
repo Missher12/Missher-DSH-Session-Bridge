@@ -4,19 +4,23 @@
 
 </div>
 
-**会话桥接 1.2.6 支持 DSH 0.4.0-rc.1**。如果系统清空了已登记的“不在工作区”固定目录，插件会在启动或旧会话再次访问时补建空目录。已被系统清理的文件无法找回。
+**会话桥接 1.2.7 支持 DSH 0.4.0-rc.2 和 0.4.1-alpha.1**。修复升级后永久删除和跨工作区移动误报“宿主不支持”的问题。预览版中，消息已出队但尚未写入对话时，插件会阻止删除和移动，直到消息写入或取消。
+
+在 Intel Mac 上使用隔离的临时会话验证。DSH 0.4.0-rc.1 和 rc.2 已验证桌面端和 Web，0.4.1-alpha.1 仅验证 Web。
+
+如果系统清空了已登记的“不在工作区”固定目录，插件会在启动或旧会话再次访问时补建空目录。已被系统清理的文件无法找回。
 
 在已验证的 JSONL 环境中，永久删除只处理你确认的单个空闲会话。启动时写入锁被占用或存储暂时不可用，待恢复后重新打开菜单即可检查。失败的删除请求不会自动重发。仍有子会话的父会话会保留。跨工作区移动使用目标工作区默认环境的目录。
 
-**支持 DSH 0.3.0-rc.4**，同时兼容 rc.3 和 rc.2。Session Bridge 1.2.6 在这些版本的已验证 JSONL 环境中支持永久删除空闲会话。在已验证的 rc.4 JSONL 环境中，可将空闲会话拖到另一工作区。移动后保留会话 ID 和历史，后续操作使用目标目录。rc.2 和 rc.3 仍不支持跨工作区拖动。
+**支持 DSH 0.3.0-rc.4**，同时兼容 rc.3 和 rc.2。Session Bridge 1.2.7 在这些版本的已验证 JSONL 环境中支持永久删除空闲会话。在已验证的 rc.4 JSONL 环境中，可将空闲会话拖到另一工作区。移动后保留会话 ID 和历史，后续操作使用目标目录。rc.2 和 rc.3 仍不支持跨工作区拖动。
 
-在 Intel Mac 的隔离 DSH Web 宿主中使用临时会话核验。模型回复由本地测试程序生成。其他存储实现、平台或后续宿主版本需要单独验证。
+其他存储实现、平台或后续宿主版本需要单独验证。
 
 > **临时工作区清理提醒**
 >
 > 若预览或清理期间有新会话加入，请停止确认，重新运行 `/scratch-clean` 预览并核对清单。连续执行 `/scratch-clean yes` 可能把该工作区从侧栏移除，磁盘上的目录和文件仍会保留。使用确认码执行的文件删除操作则不可撤销。
 
-[下载会话桥接 1.2.6 和校验文件](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.6)。
+[下载会话桥接 1.2.7 和校验文件](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.7)。
 
 <div align="center">
 
@@ -25,7 +29,7 @@
 <p>找到会话、传递消息，并让临时工作区各归其位。</p>
 
 <p>
-  <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.6"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.2.6-4D6BFE?style=flat-square" alt="版本: 1.2.6"></a>
+  <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/tag/v1.2.7"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.2.7-4D6BFE?style=flat-square" alt="版本: 1.2.7"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%B8%AD%E6%96%87-4D6BFE?style=flat-square" alt="文档: 中文"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Session-Bridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-6B7280?style=flat-square" alt="许可: MIT"></a>
 </p>
@@ -37,7 +41,7 @@
 ---
 
 <!-- current-source -->
-当前开发源码 **1.2.6** · [分支 `main`](https://github.com/Missher12/Missher-DSH-Session-Bridge/tree/main)。安装包见对应的 Release。
+当前开发源码 **1.2.7** · [分支 `main`](https://github.com/Missher12/Missher-DSH-Session-Bridge/tree/main)。安装包见对应的 Release。
 <!-- /current-source -->
 
 ## 功能一览
@@ -51,7 +55,7 @@
 
 ## 快速开始
 
-1. 下载 [1.2.6 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.6/missher-dsh-session-bridge-1.2.6.tgz)。
+1. 下载 [1.2.7 安装包](https://github.com/Missher12/Missher-DSH-Session-Bridge/releases/download/v1.2.7/missher-dsh-session-bridge-1.2.7.tgz)。
 2. 在 DSH **插件 → 添加插件** 中选择下载的文件，安装并启用；按宿主提示重新加载或正常重启。
 3. 在侧栏会话的三点菜单中复制 ID；在聊天中使用 `/sessions` 或 `/bridge`。
 

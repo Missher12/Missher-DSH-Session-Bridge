@@ -1,7 +1,13 @@
 {
   "package": "@missher/dsh-session-bridge",
-  "packageVersion": "1.2.6",
-  "candidateStatus": "1.2.6 release. Permanent single-session deletion supports the reviewed JSONL services on DSH 0.3.0-rc.2, rc.3, rc.4 and 0.4.0-rc.1. Cross-workspace moves require 0.3.0-rc.4 or 0.4.0-rc.1 with the matching directory service. Reopening the menu after startup lock contention or a temporary storage failure rechecks availability without replaying deletion. On supported POSIX systems the plugin recreates a missing registered fixed scratch directory at startup or on session access. It does not recover lost files.",
+  "packageVersion": "1.2.7",
+  "candidateStatus": "1.2.7 supports permanent deletion on verified JSONL services in DSH 0.3.0-rc.2 through rc.4, 0.4.0-rc.1, 0.4.0-rc.2 and 0.4.1-alpha.1. Moves require a matching working directory service on the reviewed 0.4 releases or 0.3.0-rc.4. Retrying the startup check after lock or storage recovery does not replay failed requests. Registered fixed scratch directories can be recreated empty on supported POSIX systems.",
+  "sessionLifecycle04": {
+    "web": ["0.4.0-rc.1", "0.4.0-rc.2", "0.4.1-alpha.1"],
+    "desktop": ["0.4.0-rc.1", "0.4.0-rc.2"],
+    "scope": "Isolated Intel macOS profiles and temporary sessions. Checked cancellation, single confirmation, lock recovery, restart, workspace moves and registered scratch directory recovery. Alpha.1 also protects input between dequeue and commit.",
+    "limits": "Web only for 0.4.1-alpha.1. Other platforms, online models and later host versions were not tested."
+  },
   "workspaceMoveRc4": {
     "event": "workspace-root/change",
     "scope": "DSH 0.3.0-rc.4, verified JSONL and working directory services, Intel macOS. Preserve the original header, session identity and history.",

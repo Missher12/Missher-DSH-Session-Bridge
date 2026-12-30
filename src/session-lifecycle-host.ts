@@ -52,6 +52,29 @@ const RC1_04_OWNER = {
   factory: RC2_OWNER.factory,
   agent: '74b37929ae7d4473054c7d85c1fd2493d26b590b21cd9f6b2e53d1fb7d0687c2',
 } as const
+// Keep each release's controller, agent lifecycle and directory projection
+// together. Both families share the reservation, workspace and index formats.
+const RESERVATION_HOSTS = {
+  '0.4.0': {
+    versions: ['0.4.0-rc.1', '0.4.0-rc.2'],
+    services: RC1_04_JSONL,
+    owner: RC1_04_OWNER,
+    directory: '8f3c9e1aa686e57ef3810b4479a156020da2406bdad338d88beca910b2d36ae1',
+  },
+  '0.4.1-alpha.1': {
+    versions: ['0.4.1-alpha.1'],
+    services: {
+      ...RC1_04_JSONL,
+      agents: '95816b076b20f8dd2858e9ea4af2deb6ef1dc4c17426dadfc700529430def31b',
+      sessionController: '19882af828f102deb77fed744d0ebfd16d3c380c09dd64b2d42762cabcb005e6',
+      commands: '4fec0444ebf6d5af7ad1976f8758c9b800b026fccd7be8ecf6f56ff64c354eeb',
+    },
+    owner: { ...RC1_04_OWNER, fiber: '25d40364579b2e87a9a96861094beb5aabc654b3e90ec660c24008f8ee35fe75' },
+    directory: 'cd663870a376c6ac0bc174ecb2dec61b6061da03c52888ec09b8307bf3d31207',
+  },
+}
+export type ReservationHost = keyof typeof RESERVATION_HOSTS
+
 export const REVIEWED_RESERVATION = 'b830ead43fbbcd61d23c3169e1ffcbd4fbf37c0c14cc1c7cc0c6892aac687a8f'
 
 /** The first generation is unnumbered. Reject mixed encodings and unknown generations. */
@@ -65,7 +88,6 @@ export function isRc2SessionFile(name: string, compression?: string): boolean {
 
 export const REVIEWED_PLACEMENT = {
   environmentOwner: RC1_04_JSONL.owner,
-  environmentDirectory: '8f3c9e1aa686e57ef3810b4479a156020da2406bdad338d88beca910b2d36ae1',
   profileOwner: RC2_JSONL.owner,
   workingDirectory: 'fa1f32c3a197be743b381febe6cbbaff12b2247fa417d640f4fd74e72f8f1ef3',
   controllerOwner: '7c5074f7b7c455ec7c0903f43cbb37381190b7bd554bccbff74296a3e329a6e7',
@@ -135,7 +157,10 @@ export interface Query {
   config: { path: string }
   observeSession(id: string): Promise<{
     events: readonly { type: string }[]
-    projections?: { values: { inbox?: { 'next-turn': readonly unknown[]; 'next-step': readonly unknown[] } } }
+    projections?: { values: {
+      inbox?: { 'next-turn': readonly unknown[]; 'next-step': readonly unknown[] }
+      admitting?: { admitting: readonly unknown[] }
+    } }
     [Symbol.dispose](): void
   }>
   _db?: unknown
@@ -162,10 +187,10 @@ type Cleanup = (() => Promise<void> | void) & { [symbol: symbol]: { label?: stri
 interface ApiOwner { ctx: { fiber: { _disposables: Iterable<Cleanup> } } }
 
 /** Resolve an existing idle API owner without detaching a foreign Agent or disposing the controller. */
-export function controllerHandle(ctx: HostContext, agent: Agent, nativeReservation = false): AgentHandle | undefined {
+export function controllerHandle(ctx: HostContext, agent: Agent, reservationHost?: ReservationHost): AgentHandle | undefined {
   const controller = ctx.get('sessionController') as { agents: ApiOwner; commands: ApiOwner }
   const agents = ctx.get('agents') as Agents & { factory?: { target: object } }
-  const expected = nativeReservation ? RC1_04_OWNER : RC2_OWNER
+  const expected = reservationHost ? RESERVATION_HOSTS[reservationHost].owner : RC2_OWNER
   const fiber = controller.agents.ctx.fiber
   const factory = agents.factory?.target
   if (fiber !== controller.commands.ctx.fiber || !factory
@@ -198,7 +223,15 @@ export function admitLifecycleHost(ctx: HostContext) {
   const nativeReservation = implementation === RC1_04_JSONL.sessionPersistence
   const rc2 = nativeReservation || implementation === RC2_JSONL.sessionPersistence
   const controller = ctx.get('sessionController') as { agents?: object; commands?: object }
-  const services = nativeReservation ? RC1_04_JSONL : rc2 ? RC2_JSONL : REVIEWED
+  let reservationHost: ReservationHost | undefined
+  if (nativeReservation) {
+    if (controller == null) refuse('unsupported')
+    const identity = digest(Object.getPrototypeOf(controller).constructor.toString())
+    reservationHost = (Object.keys(RESERVATION_HOSTS) as ReservationHost[]).find(key =>
+      RESERVATION_HOSTS[key].services.sessionController === identity)
+    if (!reservationHost) refuse('unsupported')
+  }
+  const services = reservationHost ? RESERVATION_HOSTS[reservationHost].services : rc2 ? RC2_JSONL : REVIEWED
   const workspace = ctx.get('workspaceRegistry') as Workspace
   for (const [name, fingerprint] of Object.entries(services)) {
     const service = name === 'owner' ? controller.agents : name === 'commands' ? controller.commands
@@ -213,7 +246,7 @@ export function admitLifecycleHost(ctx: HostContext) {
       || backend.capabilities().delete !== true) refuse('unsupported')
   }
   return {
-    legacy, rc2, nativeReservation,
+    legacy, rc2, nativeReservation, reservationHost,
     persistence: storage as Persistence,
     workspace,
     query: ctx.get('sessionQuery') as Query,
@@ -222,15 +255,16 @@ export function admitLifecycleHost(ctx: HostContext) {
   }
 }
 
-export async function supportsBundledMovement(ctx: HostContext, rc2 = false, nativeReservation = false): Promise<boolean> {
+export async function supportsBundledMovement(ctx: HostContext, rc2 = false, reservationHost?: ReservationHost): Promise<boolean> {
   const profile = ctx.get('profileContext') as { installAnchor?: unknown } | undefined
   if (typeof profile?.installAnchor !== 'string') refuse('unsupported')
   const host = JSON.parse(await readFile(profile.installAnchor, 'utf8')) as { version?: string }
-  if (nativeReservation) {
-    if (!rc2 || host.version !== '0.4.0-rc.1') refuse('unsupported')
+  if (reservationHost) {
+    const reviewed = RESERVATION_HOSTS[reservationHost]
+    if (!rc2 || !host.version || !reviewed?.versions.includes(host.version)) refuse('unsupported')
     const directory = ctx.get('workingDirectory')
     return directory != null
-      && digest(Object.getPrototypeOf(directory).constructor.toString()) === REVIEWED_PLACEMENT.environmentDirectory
+      && digest(Object.getPrototypeOf(directory).constructor.toString()) === reviewed.directory
   }
   if (rc2) {
     if (host.version !== '0.3.0-rc.2' && host.version !== '0.3.0-rc.3' && host.version !== '0.3.0-rc.4') refuse('unsupported')

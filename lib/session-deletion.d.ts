@@ -17,7 +17,7 @@ export declare class JsonlDeletion implements SessionDeletion {
     private readonly agents;
     private readonly legacy;
     private readonly rc2;
-    private readonly nativeReservation;
+    private readonly reservationHost?;
     private readonly reserving;
     private readonly removedHeaders;
     private leaseClass?;

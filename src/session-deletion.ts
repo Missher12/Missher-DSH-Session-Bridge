@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { HostContext } from './dsh.ts'
 import { warn } from './dsh.ts'
 import { admitLifecycleHost, controllerHandle, digest, hasLegacyDeletion, isRc2SessionFile, LEGACY, missing, patchLifecycleMethod, refuse, REVIEWED_RESERVATION, supportsBundledMovement } from './session-lifecycle-host.ts'
-import type { Agent, AgentHandle, Agents, Cache, Handle, Header, Lease, LeaseClass, MoveHandle, Persistence, Query, Workspace } from './session-lifecycle-host.ts'
+import type { Agent, AgentHandle, Agents, Cache, Handle, Header, Lease, LeaseClass, MoveHandle, Persistence, Query, ReservationHost, Workspace } from './session-lifecycle-host.ts'
 import { LifecycleJournal, syncDirectory } from './session-lifecycle-journal.ts'
 import type { DeletionRecord } from './session-lifecycle-journal.ts'
 import { SessionWorkspaceMoves } from './session-workspace-moves.ts'
@@ -98,7 +98,7 @@ export class JsonlDeletion implements SessionDeletion {
   private readonly legacy: boolean
   // Revision-aware JSONL protocol used by both 0.3 and 0.4.
   private readonly rc2: boolean
-  private readonly nativeReservation: boolean
+  private readonly reservationHost?: ReservationHost
   private readonly reserving = new AsyncLocalStorage<string>()
   private readonly removedHeaders = new Set<string>()
   private leaseClass?: LeaseClass
@@ -122,11 +122,11 @@ export class JsonlDeletion implements SessionDeletion {
     this.agents = bound.agents
     this.legacy = bound.legacy
     this.rc2 = bound.rc2
-    this.nativeReservation = bound.nativeReservation
+    this.reservationHost = bound.reservationHost
   }
 
   async initialize(): Promise<void> {
-    const supportsMove = await supportsBundledMovement(this.ctx, this.rc2, this.nativeReservation)
+    const supportsMove = await supportsBundledMovement(this.ctx, this.rc2, this.reservationHost)
     this.journal = await LifecycleJournal.open(this.persistence.root)
     this.guardStorage()
     this.captureOwnership()
@@ -135,7 +135,7 @@ export class JsonlDeletion implements SessionDeletion {
       if (supportsMove && !this.legacy && this.ctx.get('workingDirectory') !== undefined) {
         this.movement = new SessionWorkspaceMoves({
           workspace: this.workspace,
-          explicitMembership: this.nativeReservation,
+          explicitMembership: this.reservationHost !== undefined,
           directoryEvent: this.rc2 ? 'workspace-root/change' : 'working-directory/change',
           journal: this.journal,
           openWriter: id => this.openWriter!(id),
@@ -148,7 +148,7 @@ export class JsonlDeletion implements SessionDeletion {
         await this.movement.initialize(this.ctx)
       }
       for await (const record of this.journal.deletions()) {
-        if (this.nativeReservation) this.removedHeaders.add(record.id)
+        if (this.reservationHost) this.removedHeaders.add(record.id)
         if (record.done) continue
         try { await this.complete(record) } catch (error) {
           if (!(error instanceof Error) || error.message !== 'session/delete-cleanup-pending') throw error
@@ -170,7 +170,7 @@ export class JsonlDeletion implements SessionDeletion {
       const existing = await this.journal.deletion(id)
       if (existing !== undefined) { if (!existing.done) await this.complete(existing); return }
       await this.releaseIdle(id, 'delete', () => this.assertNoChildren(id))
-      if (this.nativeReservation) return this.deleteReserved(id)
+      if (this.reservationHost) return this.deleteReserved(id)
       await this.withDeletionWriter(id, async () => {
         const found = await this.persistence.findLog(id)
         if (found === undefined) refuse('not-found')
@@ -224,7 +224,7 @@ export class JsonlDeletion implements SessionDeletion {
   private async releaseIdle(id: string, kind: 'delete' | 'move', beforeRelease?: () => Promise<void>): Promise<void> {
     const active = (agent: Agent): boolean => agent.status === 'running' || !!(agent.inbox.nextTurn.length || agent.inbox.nextStep.length)
     const agent = this.agents.get(id)
-    const handle = this.handles.get(id) ?? (this.rc2 && agent ? controllerHandle(this.ctx, agent, this.nativeReservation) : undefined)
+    const handle = this.handles.get(id) ?? (this.rc2 && agent ? controllerHandle(this.ctx, agent, this.reservationHost) : undefined)
     const owned = () => new Error(kind === 'delete' ? 'session/delete-owned' : 'session/move-busy')
     if (agent !== undefined) {
       if (active(agent)) throw new Error(`session/${kind}-active`)
@@ -307,7 +307,7 @@ export class JsonlDeletion implements SessionDeletion {
         return handle
       })
     })
-    if (this.nativeReservation) {
+    if (this.reservationHost) {
       // 0.4 indexes headers synchronously. Do not turn a registry write into
       // an unobserved promise or reinsert a stale batch after deletion.
       const workspace = this.workspace as Workspace & { indexHeaders(headers: readonly Header[]): void }
@@ -351,7 +351,7 @@ export class JsonlDeletion implements SessionDeletion {
     if (controller.agents === undefined) return
     const owners: [object, string][] = ['resolve', 'claim', 'createMinted'].map(key => [controller.agents!, key])
     // In 0.4 both normal forks and side conversations publish through forkSession.
-    if (controller.commands !== undefined) owners.push([controller.commands, this.nativeReservation ? 'forkSession' : 'fork'])
+    if (controller.commands !== undefined) owners.push([controller.commands, this.reservationHost ? 'forkSession' : 'fork'])
     for (const [owner, key] of owners) {
       this.wrap(owner as Record<string, unknown>, key, original => function (this: object, ...args: never[]) {
         if ((key === 'resolve' || key === 'claim') && adapter.mutating.has(args[0]!)) refuse('busy')
@@ -504,7 +504,7 @@ export class JsonlDeletion implements SessionDeletion {
   }
 
   private async complete(record: DeletionRecord): Promise<void> {
-    if (this.nativeReservation) return this.deleteReserved(record.id, record)
+    if (this.reservationHost) return this.deleteReserved(record.id, record)
     const directory = await this.journal.sessionDirectory(record.directory)
     await this.withDeletionWriter(record.id, () => directory, path => this.cleanup(record, path))
   }
@@ -578,7 +578,7 @@ export class JsonlDeletion implements SessionDeletion {
   }
 
   private async assertNoChildren(id: string): Promise<void> {
-    if (this.nativeReservation) {
+    if (this.reservationHost) {
       const live = this.ctx.get('sessions') as { list(): { header: Header }[] }
       const headers = live.list().map(item => item.header)
       if (headers.some(header => header.parentSession === id)) refuse('has-children')
@@ -594,10 +594,14 @@ export class JsonlDeletion implements SessionDeletion {
   private async assertStoredIdle(id: string, kind: 'delete' | 'move'): Promise<void> {
     const observation = await this.query.observeSession(id)
     try {
-      const inbox = observation.projections?.values.inbox
-      if (inbox) {
-        if (inbox['next-turn'].length || inbox['next-step'].length) throw new Error(`session/${kind}-active`)
-      } else if (observation.events.some(event => event.type === 'agent/inbox/spliced')) {
+      const values = observation.projections?.values
+      const inbox = values?.inbox
+      // 0.4.1 can remove input from the queue before committing its user/message.
+      const admitting = this.reservationHost === '0.4.1-alpha.1' ? values?.admitting?.admitting : []
+      if (inbox?.['next-turn'].length || inbox?.['next-step'].length || admitting?.length) {
+        throw new Error(`session/${kind}-active`)
+      }
+      if ((!inbox || !Array.isArray(admitting)) && observation.events.some(event => event.type === 'agent/inbox/spliced')) {
         throw new Error(kind === 'delete' ? 'session/delete-unsafe' : 'session/move-unsupported')
       }
     } finally { observation[Symbol.dispose]() }

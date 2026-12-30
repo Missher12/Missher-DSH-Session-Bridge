@@ -221,11 +221,13 @@ if (process.env.DSH_SDK_CHECKOUT) {
   const installAnchor = join(process.env.DSH_SDK_CHECKOUT, 'apps/cli/package.json')
   if (existsSync(installAnchor)) {
     const { name, version } = JSON.parse(readFileSync(installAnchor, 'utf8'))
-    if (name === '@deepseek-ai/dsh' && version.startsWith('0.3.')) {
+    if (name === '@deepseek-ai/dsh' && (version.startsWith('0.3.') || version.startsWith('0.4.'))) {
       it(`keeps deletion available for the reviewed JSONL services on the target DSH ${version}`, async () => {
         const { supportsBundledMovement } = await import('../lib/session-lifecycle-host.js')
         const ctx = { get: key => key === 'profileContext' ? { installAnchor } : undefined }
-        assert.equal(await supportsBundledMovement(ctx, true), false)
+        // Only the version check runs here. No directory service is supplied.
+        const family = version.startsWith('0.3.') ? undefined : version.startsWith('0.4.0-') ? '0.4.0' : '0.4.1-alpha.1'
+        assert.equal(await supportsBundledMovement(ctx, true, family), false)
       })
     }
   }
@@ -290,14 +292,26 @@ it('keeps the 0.4 reservation and 0.3 writer adapters bound to their own exact r
   t.after(() => rm(folder, { recursive: true, force: true }))
   const installAnchor = join(folder, 'package.json')
   const ctx = { get: key => key === 'profileContext' ? { installAnchor } : undefined }
-  for (const version of ['0.3.0-rc.4', '0.4.0-rc.10', '0.4.0-rc.1-dev', '0.4.0-rc.2', '0.4.0', '0.5.0']) {
+  for (const version of [
+    '0.3.0-rc.4', '0.4.0-rc.10', '0.4.0-rc.1-dev', '0.4.0-rc.20', '0.4.0-rc.3', '0.4.0',
+    '0.4.1-alpha.10', '0.4.1-alpha.1-dev', '0.4.1-alpha.2', '0.4.1', '0.5.0',
+  ]) {
     await writeFile(installAnchor, JSON.stringify({ version }))
-    await assert.rejects(supportsBundledMovement(ctx, true, true), /session\/delete-unsupported/)
+    for (const family of ['0.4.0', '0.4.1-alpha.1']) {
+      await assert.rejects(supportsBundledMovement(ctx, true, family), /session\/delete-unsupported/)
+    }
   }
-  await writeFile(installAnchor, JSON.stringify({ version: '0.4.0-rc.1' }))
-  await assert.rejects(supportsBundledMovement(ctx, true), /session\/delete-unsupported/)
-  await assert.rejects(supportsBundledMovement(ctx, false, true), /session\/delete-unsupported/)
-  assert.equal(await supportsBundledMovement(ctx, true, true), false, 'no moves without the exact projection')
+  for (const [version, family, mismatch] of [
+    ['0.4.0-rc.1', '0.4.0', '0.4.1-alpha.1'],
+    ['0.4.0-rc.2', '0.4.0', '0.4.1-alpha.1'],
+    ['0.4.1-alpha.1', '0.4.1-alpha.1', '0.4.0'],
+  ]) {
+    await writeFile(installAnchor, JSON.stringify({ version }))
+    await assert.rejects(supportsBundledMovement(ctx, true), /session\/delete-unsupported/)
+    await assert.rejects(supportsBundledMovement(ctx, false, family), /session\/delete-unsupported/)
+    await assert.rejects(supportsBundledMovement(ctx, true, mismatch), /session\/delete-unsupported/)
+    assert.equal(await supportsBundledMovement(ctx, true, family), false, 'no moves without the exact projection')
+  }
 })
 
 it('rechecks temporary storage failures without caching unsupported or replaying a POST', async () => {
@@ -374,4 +388,30 @@ it('does not classify unrecognized files in one session as an unsupported host',
     rc2: true, persistence: { compression: 'zstd' },
   }, dir), /session\/delete-unsafe/)
   assert.equal(await readFile(file, 'utf8'), 'keep')
+})
+
+it('protects input between leaving the queue and appearing in a 0.4.1 conversation', async () => {
+  const { JsonlDeletion } = await import('../lib/session-deletion.js')
+  let disposed = 0
+  const values = { inbox: { 'next-turn': [], 'next-step': [] } }
+  const adapter = {
+    reservationHost: '0.4.1-alpha.1',
+    query: { observeSession: async () => ({
+      events: [{ type: 'agent/inbox/spliced' }],
+      projections: { values },
+      [Symbol.dispose]() { disposed++ },
+    }) },
+  }
+  const check = kind => JsonlDeletion.prototype.assertStoredIdle.call(adapter, 'session', kind)
+  for (const kind of ['delete', 'move']) {
+    values.admitting = { admitting: [{ id: 1 }], settled: [] }
+    await assert.rejects(check(kind), new RegExp('session/' + kind + '-active'))
+    values.admitting = { admitting: [], settled: [{ id: 1 }] }
+    await check(kind)
+    delete values.admitting
+    await assert.rejects(check(kind), /session\/(delete-unsafe|move-unsupported)/)
+  }
+  adapter.reservationHost = '0.4.0'
+  await check('delete')
+  assert.equal(disposed, 7)
 })
